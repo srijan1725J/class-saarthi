@@ -1,0 +1,189 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-editorial: "Instrument Serif", Georgia, "Times New Roman", serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --surface-canvas: #090b12;
+  --surface-glass: rgba(16, 19, 30, 0.68);
+  --surface-glass-strong: rgba(12, 14, 24, 0.78);
+  --surface-dock: rgba(11, 13, 22, 0.74);
+  --border-glass: rgba(255, 255, 255, 0.09);
+  --border-glass-hover: rgba(242, 166, 90, 0.42);
+  --accent-amber: #f2a65a;
+  --accent-amber-soft: rgba(242, 166, 90, 0.16);
+  --accent-teal: #4cc9b8;
+  --ink-primary: #f7f4ef;
+  --ink-secondary: #cfd2df;
+  --ink-muted: #9398ac;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    font-family: var(--font-sans);
+    background-color: var(--surface-canvas);
+    color: var(--ink-primary);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--surface-canvas);
+    color: var(--ink-primary);
+    background-image:
+      radial-gradient(ellipse 72% 52% at 88% 0%, rgba(103, 72, 179, 0.16), transparent 64%),
+      radial-gradient(ellipse 62% 48% at 10% 100%, rgba(44, 128, 122, 0.13), transparent 60%);
+    background-attachment: fixed;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #090b12;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(242, 166, 90, 0.42);
+  }
+}
+
+.glass-panel {
+  background: var(--surface-glass);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  border: 1px solid var(--border-glass);
+  box-shadow: 0 12px 36px -22px rgba(0, 0, 0, 0.72);
+  transition: border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+              background-color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.glass-panel-hover:hover {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.glass-panel-strong {
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(28px) saturate(150%);
+  -webkit-backdrop-filter: blur(28px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 28px 72px -22px rgba(0, 0, 0, 0.72);
+}
+
+.glass-dock {
+  background: var(--surface-dock);
+  backdrop-filter: blur(26px) saturate(155%);
+  -webkit-backdrop-filter: blur(26px) saturate(155%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.76);
+}
+
+/* Flocus-inspired slow breathing aurora orbs (compositor-only transform/opacity) */
+@keyframes auroraFloatA {
+  0%, 100% {
+    transform: translate3d(-6%, -4%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(8%, 6%, 0) scale(1.12);
+  }
+}
+
+@keyframes auroraFloatB {
+  0%, 100% {
+    transform: translate3d(6%, 5%, 0) scale(1.06);
+  }
+  50% {
+    transform: translate3d(-7%, -6%, 0) scale(0.95);
+  }
+}
+
+.aurora-orb-a {
+  will-change: transform;
+  animation: auroraFloatA 16s ease-in-out infinite;
+}
+
+.aurora-orb-b {
+  will-change: transform;
+  animation: auroraFloatB 20s ease-in-out infinite;
+}
+
+/* Calm breathing aura behind active Pomodoro timer */
+@keyframes breatheAura {
+  0%, 100% {
+    transform: scale(0.96);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.8;
+  }
+}
+
+.timer-aura-active {
+  will-change: transform, opacity;
+  animation: breatheAura 4.5s ease-in-out infinite;
+}
+
+/* Gentle bokeh / snow motes */
+@keyframes moteDrift {
+  0% {
+    transform: translate3d(0, -10vh, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: var(--mote-opacity, 0.45);
+  }
+  85% {
+    opacity: var(--mote-opacity, 0.45);
+  }
+  100% {
+    transform: translate3d(var(--mote-sway, 24px), 108vh, 0);
+    opacity: 0;
+  }
+}
+
+.ambient-mote {
+  position: absolute;
+  top: 0;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(255, 246, 232, 0.95) 0%, rgba(242, 166, 90, 0.28) 65%, transparent 100%);
+  will-change: transform, opacity;
+  animation: moteDrift linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .ambient-mote,
+  .aurora-orb-a,
+  .aurora-orb-b,
+  .timer-aura-active {
+    animation: none !important;
+  }
+  .ambient-mote {
+    display: none;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

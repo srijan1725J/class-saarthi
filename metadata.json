@@ -1,0 +1,6 @@
+{
+  "name": "ChemDesk — NIT Raipur Class Portal",
+  "description": "Subject-wise attendance tracker (75% threshold), mass bunk cancellation manager, semester timetable uploader, and CR announcements for NIT Raipur Chemical Engineering.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,359 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private student account profile containing PII (email) strictly restricted to owner or admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "rollNo": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "branch": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "year": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "onboardingCompleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "rollNo", "createdAt", "updatedAt"]
+    },
+    "ClassRole": {
+      "title": "ClassRole",
+      "description": "Non-PII class role directory document governing CR and Admin privileges.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "rollNo": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "role": { "type": "string", "enum": ["admin", "cr", "student"] },
+        "assignedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "rollNo", "role", "assignedBy", "updatedAt"]
+    },
+    "ClassConfig": {
+      "title": "ClassConfig",
+      "description": "Shared semester metadata including start/end dates and mandatory attendance threshold.",
+      "type": "object",
+      "properties": {
+        "semesterName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "institute": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "batchSize": { "type": "number" },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "endDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "thresholdPercent": { "type": "number" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["semesterName", "department", "institute", "batchSize", "startDate", "endDate", "thresholdPercent", "updatedBy", "updatedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Extensible subject catalog entry for the semester.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "faculty": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "credits": { "type": "number" },
+        "colorKey": { "type": "string", "enum": ["teal", "slate", "amber", "blue", "rose", "emerald", "violet"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "faculty", "credits", "colorKey", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ScheduleSlot": {
+      "title": "ScheduleSlot",
+      "description": "Weekly recurring timetable class slot linked to a subject.",
+      "type": "object",
+      "properties": {
+        "dayOfWeek": { "type": "number" },
+        "startTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^\\d{2}:\\d{2}$" },
+        "endTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^\\d{2}:\\d{2}$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "room": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "sessionType": { "type": "string", "enum": ["Lecture", "Tutorial", "Lab"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dayOfWeek", "startTime", "endTime", "subjectId", "room", "sessionType", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CancellationEvent": {
+      "title": "CancellationEvent",
+      "description": "Mass bunk or cancelled class record excluded from total attendance denominator.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "scope": { "type": "string", "enum": ["slot", "day", "subject"] },
+        "slotId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "subjectId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "reason": { "type": "string", "enum": ["Mass Bunk", "Faculty Cancelled", "Institute Holiday", "Event / Exam"] },
+        "note": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "scope", "slotId", "subjectId", "reason", "note", "createdBy", "createdByName", "createdAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Official CR or Admin class announcement broadcast triggering notifications.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 2000 },
+        "priority": { "type": "string", "enum": ["normal", "urgent"] },
+        "category": { "type": "string", "enum": ["General", "Mass Bunk", "Schedule", "Exam", "Assignment"] },
+        "pinned": { "type": "boolean" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorRole": { "type": "string", "enum": ["admin", "cr"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "priority", "category", "pinned", "authorId", "authorName", "authorRole", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Class chat discussion message posted by any verified student, CR, or Admin.",
+      "type": "object",
+      "properties": {
+        "body": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorRole": { "type": "string", "enum": ["admin", "cr", "student"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["body", "authorId", "authorName", "authorRole", "createdAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Per-student attendance mark for a specific class date and slot.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "slotId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["present", "absent"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "date", "slotId", "subjectId", "status", "updatedAt"]
+    },
+    "SubjectBaseline": {
+      "title": "SubjectBaseline",
+      "description": "Optional starting counts for a subject if a student starts tracking mid-semester.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "basePresent": { "type": "number" },
+        "baseTotal": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "subjectId", "basePresent", "baseTotal", "updatedAt"]
+    },
+    "UserMeta": {
+      "title": "UserMeta",
+      "description": "Personal user preferences including last read announcement timestamp.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastReadAnnouncementMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "lastReadAnnouncementMs", "updatedAt"]
+    },
+    "Poll": {
+      "title": "Poll",
+      "description": "Class-wide single or multi-select poll.",
+      "type": "object",
+      "properties": {
+        "question": { "type": "string", "minLength": 3, "maxLength": 240 },
+        "options": { "type": "array" },
+        "allowMultiple": { "type": "boolean" },
+        "closed": { "type": "boolean" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["question", "options", "allowMultiple", "closed", "authorId", "authorName", "createdAt", "updatedAt"]
+    },
+    "PollVote": {
+      "title": "PollVote",
+      "description": "Individual student ballot inside a poll subcollection.",
+      "type": "object",
+      "properties": {
+        "pollId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "selectedIndexes": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pollId", "userId", "selectedIndexes", "updatedAt"]
+    },
+    "CalendarEvent": {
+      "title": "CalendarEvent",
+      "description": "Academic exam, assignment deadline, fest, or holiday date range.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "endDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "kind": { "type": "string", "enum": ["exam", "assignment", "holiday", "fest", "academic"] },
+        "subjectId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "startDate", "endDate", "kind", "subjectId", "description", "ownerId", "createdAt", "updatedAt"]
+    },
+    "ChecklistTask": {
+      "title": "ChecklistTask",
+      "description": "Personal study checklist item scoped strictly to the owning student.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "subjectId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "dueDate": { "type": "string", "minLength": 0, "maxLength": 10 },
+        "completed": { "type": "boolean" },
+        "priority": { "type": "string", "enum": ["normal", "high"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "subjectId", "dueDate", "completed", "priority", "createdAt", "updatedAt"]
+    },
+    "SubjectResource": {
+      "title": "SubjectResource",
+      "description": "Subject document vault item storing metadata and safe external/local links for notes, PYQs, extra materials, and videos.",
+      "type": "object",
+      "properties": {
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["Class Notes", "PYQ", "Extra Materials", "Links", "Images & Videos"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "addedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "addedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["subjectId", "category", "title", "url", "notes", "addedBy", "addedByName", "createdAt"]
+    },
+    "CrAllowlistEntry": {
+      "title": "CrAllowlistEntry",
+      "description": "Pre-authorized Class Representative email managed exclusively by the Admin.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "label": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "addedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "label", "addedBy", "createdAt"]
+    },
+    "AdminRequest": {
+      "title": "AdminRequest",
+      "description": "Direct Request to Admin message submitted by students or CRs and reviewed by Admin.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorRole": { "type": "string", "enum": ["admin", "cr", "student"] },
+        "branch": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "year": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "category": { "type": "string", "enum": ["General", "Role / CR Access", "Schedule Issue", "Subject / Vault", "Attendance Help"] },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "message": { "type": "string", "minLength": 4, "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "resolved"] },
+        "adminReply": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorEmail", "authorName", "authorRole", "branch", "year", "category", "subject", "message", "status", "adminReply", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private student profile containing PII."
+    },
+    "/users/{userId}/attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Personal subject-wise attendance marks."
+    },
+    "/users/{userId}/subjectBaselines/{subjectId}": {
+      "schema": { "$ref": "#/entities/SubjectBaseline" },
+      "description": "Personal mid-semester baseline attendance counts."
+    },
+    "/users/{userId}/meta/{metaId}": {
+      "schema": { "$ref": "#/entities/UserMeta" },
+      "description": "Personal read-receipt and preference metadata."
+    },
+    "/users/{userId}/personalEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/CalendarEvent" },
+      "description": "Personal exam/assignment deadline reminders."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/ChecklistTask" },
+      "description": "Personal study checklist items."
+    },
+    "/classRoles/{userId}": {
+      "schema": { "$ref": "#/entities/ClassRole" },
+      "description": "Role directory for Admin, CR, and Student authorization."
+    },
+    "/classConfig/{configId}": {
+      "schema": { "$ref": "#/entities/ClassConfig" },
+      "description": "Semester settings and mandatory 75% attendance rule."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "Shared semester subject list."
+    },
+    "/scheduleSlots/{slotId}": {
+      "schema": { "$ref": "#/entities/ScheduleSlot" },
+      "description": "Shared weekly timetable schedule slots."
+    },
+    "/cancellations/{cancelId}": {
+      "schema": { "$ref": "#/entities/CancellationEvent" },
+      "description": "Shared mass bunk and cancelled class log."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Official CR and Admin announcements."
+    },
+    "/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Class chat messages."
+    },
+    "/polls/{pollId}": {
+      "schema": { "$ref": "#/entities/Poll" },
+      "description": "Class-wide single and multi-choice polls."
+    },
+    "/polls/{pollId}/votes/{userId}": {
+      "schema": { "$ref": "#/entities/PollVote" },
+      "description": "Individual student votes for a poll."
+    },
+    "/calendarEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/CalendarEvent" },
+      "description": "Shared class academic/exam/assignment calendar events."
+    },
+    "/subjectResources/{resourceId}": {
+      "schema": { "$ref": "#/entities/SubjectResource" },
+      "description": "Shared subject-wise notes, PYQs, links, and media vault."
+    },
+    "/crAllowlist/{allowId}": {
+      "schema": { "$ref": "#/entities/CrAllowlistEntry" },
+      "description": "Pre-authorized CR emails managed by Admin."
+    },
+    "/adminRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/AdminRequest" },
+      "description": "Direct Request to Admin inbox messages."
+    }
+  }
+}

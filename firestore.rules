@@ -1,0 +1,699 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Reusable Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() == 10 && d.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidTimeStr(t) {
+      return t is string && t.size() == 5 && t.matches('^\\d{2}:\\d{2}$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'chandra.oms@gmail.com';
+    }
+
+    function hasRoleDoc() {
+      return exists(/databases/$(database)/documents/classRoles/$(request.auth.uid));
+    }
+
+    function getUserRole() {
+      return get(/databases/$(database)/documents/classRoles/$(request.auth.uid)).data.role;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isVerified() && hasRoleDoc() && getUserRole() == 'admin');
+    }
+
+    function isCrOrAdmin() {
+      return isAdmin() || (isVerified() && hasRoleDoc() && getUserRole() == 'cr');
+    }
+
+    // ---------- Entity Validation Blueprints ----------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'rollNo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'rollNo', 'branch', 'year', 'onboardingCompleted', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.rollNo is string && data.rollNo.size() <= 32
+        && (!('branch' in data) || (data.branch is string && data.branch.size() <= 80))
+        && (!('year' in data) || (data.year is string && data.year.size() <= 32))
+        && (!('onboardingCompleted' in data) || data.onboardingCompleted is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClassRole(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'rollNo', 'role', 'assignedBy', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'rollNo', 'role', 'assignedBy', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.rollNo is string && data.rollNo.size() <= 32
+        && data.role in ['admin', 'cr', 'student']
+        && data.assignedBy is string && data.assignedBy.size() >= 1 && data.assignedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClassConfig(data) {
+      return data.keys().hasAll(['semesterName', 'department', 'institute', 'batchSize', 'startDate', 'endDate', 'thresholdPercent', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['semesterName', 'department', 'institute', 'batchSize', 'startDate', 'endDate', 'thresholdPercent', 'updatedBy', 'updatedAt'])
+        && data.semesterName is string && data.semesterName.size() >= 1 && data.semesterName.size() <= 100
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 120
+        && data.institute is string && data.institute.size() >= 1 && data.institute.size() <= 120
+        && data.batchSize is number && data.batchSize >= 1 && data.batchSize <= 500
+        && isValidDateStr(data.startDate)
+        && isValidDateStr(data.endDate)
+        && data.thresholdPercent is number && data.thresholdPercent >= 50 && data.thresholdPercent <= 95
+        && data.updatedBy is string && data.updatedBy == request.auth.uid && data.updatedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubject(data) {
+      return data.keys().hasAll(['code', 'name', 'faculty', 'credits', 'colorKey', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'name', 'faculty', 'credits', 'colorKey', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 20
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.faculty is string && data.faculty.size() <= 100
+        && data.credits is number && data.credits >= 0 && data.credits <= 10
+        && data.colorKey in ['teal', 'slate', 'amber', 'blue', 'rose', 'emerald', 'violet']
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScheduleSlot(data) {
+      return data.keys().hasAll(['dayOfWeek', 'startTime', 'endTime', 'subjectId', 'room', 'sessionType', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['dayOfWeek', 'startTime', 'endTime', 'subjectId', 'room', 'sessionType', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.dayOfWeek is number && data.dayOfWeek >= 1 && data.dayOfWeek <= 6
+        && isValidTimeStr(data.startTime)
+        && isValidTimeStr(data.endTime)
+        && data.subjectId is string && isValidId(data.subjectId)
+        && data.room is string && data.room.size() <= 40
+        && data.sessionType in ['Lecture', 'Tutorial', 'Lab']
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCancellation(data) {
+      return data.keys().hasAll(['date', 'scope', 'slotId', 'subjectId', 'reason', 'note', 'createdBy', 'createdByName', 'createdAt'])
+        && data.keys().hasOnly(['date', 'scope', 'slotId', 'subjectId', 'reason', 'note', 'createdBy', 'createdByName', 'createdAt'])
+        && isValidDateStr(data.date)
+        && data.scope in ['slot', 'day', 'subject']
+        && data.slotId is string && data.slotId.size() <= 128
+        && data.subjectId is string && data.subjectId.size() <= 128
+        && data.reason in ['Mass Bunk', 'Faculty Cancelled', 'Institute Holiday', 'Event / Exam']
+        && data.note is string && data.note.size() <= 300
+        && data.createdBy is string && data.createdBy == request.auth.uid && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['title', 'body', 'priority', 'category', 'pinned', 'authorId', 'authorName', 'authorRole', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'body', 'priority', 'category', 'pinned', 'authorId', 'authorName', 'authorRole', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.body is string && data.body.size() >= 2 && data.body.size() <= 2000
+        && data.priority in ['normal', 'urgent']
+        && data.category in ['General', 'Mass Bunk', 'Schedule', 'Exam', 'Assignment']
+        && data.pinned is bool
+        && data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.authorRole in ['admin', 'cr']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['body', 'authorId', 'authorName', 'authorRole', 'createdAt'])
+        && data.keys().hasOnly(['body', 'authorId', 'authorName', 'authorRole', 'pinned', 'createdAt'])
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 1000
+        && data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.authorRole in ['admin', 'cr', 'student']
+        && (!('pinned' in data) || data.pinned is bool)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAttendanceRecord(data, userId) {
+      return data.keys().hasAll(['userId', 'date', 'slotId', 'subjectId', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'date', 'slotId', 'subjectId', 'status', 'updatedAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && isValidDateStr(data.date)
+        && data.slotId is string && isValidId(data.slotId)
+        && data.subjectId is string && isValidId(data.subjectId)
+        && data.status in ['present', 'absent', 'medical']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubjectBaseline(data, userId, subjectId) {
+      return data.keys().hasAll(['userId', 'subjectId', 'basePresent', 'baseTotal', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'subjectId', 'basePresent', 'baseTotal', 'updatedAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.subjectId is string && data.subjectId == subjectId && isValidId(data.subjectId)
+        && data.basePresent is number && data.basePresent >= 0 && data.basePresent <= 500
+        && data.baseTotal is number && data.baseTotal >= 0 && data.baseTotal <= 500
+        && data.basePresent <= data.baseTotal
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserMeta(data, userId) {
+      return data.keys().hasAll(['userId', 'lastReadAnnouncementMs', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'lastReadAnnouncementMs', 'updatedAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.lastReadAnnouncementMs is number && data.lastReadAnnouncementMs >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPoll(data) {
+      return data.keys().hasAll(['question', 'options', 'allowMultiple', 'closed', 'authorId', 'authorName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['question', 'options', 'allowMultiple', 'closed', 'authorId', 'authorName', 'linkedMassBunk', 'appliedCancellationId', 'createdAt', 'updatedAt'])
+        && data.question is string && data.question.size() >= 3 && data.question.size() <= 240
+        && data.options is list && data.options.size() >= 2 && data.options.size() <= 6 && data.options[0] is string && data.options[0].size() >= 1 && data.options[0].size() <= 100
+        && data.allowMultiple is bool
+        && data.closed is bool
+        && data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && (!('appliedCancellationId' in data) || (data.appliedCancellationId is string && data.appliedCancellationId.size() <= 128))
+        && (!('linkedMassBunk' in data) || data.linkedMassBunk == null || data.linkedMassBunk is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExtraClass(data) {
+      return data.keys().hasAll(['date', 'startTime', 'endTime', 'subjectId', 'room', 'sessionType', 'note', 'createdBy', 'createdByName', 'createdAt'])
+        && data.keys().hasOnly(['date', 'startTime', 'endTime', 'subjectId', 'room', 'sessionType', 'note', 'createdBy', 'createdByName', 'createdAt'])
+        && isValidDateStr(data.date)
+        && isValidTimeStr(data.startTime)
+        && isValidTimeStr(data.endTime)
+        && data.subjectId is string && isValidId(data.subjectId)
+        && data.room is string && data.room.size() <= 40
+        && data.sessionType in ['Lecture', 'Tutorial', 'Lab']
+        && data.note is string && data.note.size() <= 240
+        && data.createdBy is string && data.createdBy == request.auth.uid && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPollVote(data, pollId, userId) {
+      return data.keys().hasAll(['pollId', 'userId', 'selectedIndexes', 'updatedAt'])
+        && data.keys().hasOnly(['pollId', 'userId', 'selectedIndexes', 'updatedAt'])
+        && data.pollId is string && data.pollId == pollId && isValidId(data.pollId)
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.selectedIndexes is list && data.selectedIndexes.size() <= 6
+        && (data.selectedIndexes.size() == 0 || data.selectedIndexes[0] is number)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCalendarEvent(data) {
+      return data.keys().hasAll(['title', 'startDate', 'endDate', 'kind', 'subjectId', 'description', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'startDate', 'endDate', 'kind', 'subjectId', 'description', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && isValidDateStr(data.startDate)
+        && isValidDateStr(data.endDate)
+        && data.endDate >= data.startDate
+        && data.kind in ['exam', 'assignment', 'holiday', 'fest', 'academic']
+        && data.subjectId is string && data.subjectId.size() <= 128
+        && data.description is string && data.description.size() <= 500
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChecklistTask(data, userId) {
+      return data.keys().hasAll(['userId', 'title', 'subjectId', 'dueDate', 'completed', 'priority', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'title', 'subjectId', 'dueDate', 'completed', 'priority', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.subjectId is string && data.subjectId.size() <= 128
+        && data.dueDate is string && (data.dueDate.size() == 0 || isValidDateStr(data.dueDate))
+        && data.completed is bool
+        && data.priority in ['normal', 'high']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubjectResource(data) {
+      return data.keys().hasAll(['subjectId', 'category', 'title', 'url', 'notes', 'addedBy', 'addedByName', 'createdAt'])
+        && data.keys().hasOnly(['subjectId', 'category', 'title', 'url', 'notes', 'addedBy', 'addedByName', 'createdAt'])
+        && data.subjectId is string && (data.subjectId == '' || isValidId(data.subjectId))
+        && data.category in ['Class Notes', 'PYQ', 'Extra Materials', 'Links', 'Images & Videos']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.url is string && data.url.size() >= 1 && data.url.size() <= 1000
+        && data.url.matches('^(https?://|/assets/).+$')
+        && data.notes is string && data.notes.size() <= 500
+        && data.addedBy is string && data.addedBy == request.auth.uid && data.addedBy.size() <= 128
+        && data.addedByName is string && data.addedByName.size() >= 1 && data.addedByName.size() <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCrAllowlist(data) {
+      return data.keys().hasAll(['email', 'label', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['email', 'label', 'addedBy', 'createdAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.label is string && data.label.size() <= 80
+        && data.addedBy is string && data.addedBy == request.auth.uid && data.addedBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isAllowlistedCr() {
+      let emailKey = 'cr_' + request.auth.token.email.lower().replace('[^a-z0-9]', '_');
+      return isVerified()
+        && exists(/databases/$(database)/documents/crAllowlist/$(emailKey))
+        && get(/databases/$(database)/documents/crAllowlist/$(emailKey)).data.email == request.auth.token.email.lower();
+    }
+
+    function isValidAdminRequest(data) {
+      return data.keys().hasAll(['authorId', 'authorEmail', 'authorName', 'authorRole', 'branch', 'year', 'category', 'subject', 'message', 'status', 'adminReply', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['authorId', 'authorEmail', 'authorName', 'authorRole', 'branch', 'year', 'category', 'subject', 'message', 'status', 'adminReply', 'createdAt', 'updatedAt'])
+        && data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128
+        && data.authorEmail is string && data.authorEmail.size() >= 3 && data.authorEmail.size() <= 200
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.authorRole in ['admin', 'cr', 'student']
+        && data.branch is string && data.branch.size() <= 80
+        && data.year is string && data.year.size() <= 32
+        && data.category in ['Feature Request', 'General', 'Role / CR Access', 'Schedule Issue', 'Subject / Vault', 'Attendance Help']
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 140
+        && data.message is string && data.message.size() >= 4 && data.message.size() <= 2000
+        && data.status in ['open', 'reviewed', 'resolved']
+        && data.adminReply is string && data.adminReply.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------- Connection test doc ----------
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // ---------- Private User Profile (PII Isolated) ----------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && (isOwner(userId) || isAdmin())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'rollNo', 'branch', 'year', 'onboardingCompleted', 'updatedAt']);
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /attendance/{recordId} {
+        allow get: if isValidId(userId) && isValidId(recordId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(recordId)
+          && isOwner(userId)
+          && isValidAttendanceRecord(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(recordId)
+          && isValidAttendanceRecord(incoming(), userId)
+          && isOwner(userId)
+          && incoming().userId == existing().userId
+          && incoming().date == existing().date
+          && incoming().slotId == existing().slotId
+          && incoming().subjectId == existing().subjectId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(recordId) && isOwner(userId);
+      }
+
+      match /subjectBaselines/{subjectId} {
+        allow get: if isValidId(userId) && isValidId(subjectId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(subjectId)
+          && isOwner(userId)
+          && isValidSubjectBaseline(incoming(), userId, subjectId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(subjectId)
+          && isValidSubjectBaseline(incoming(), userId, subjectId)
+          && isOwner(userId)
+          && incoming().userId == existing().userId
+          && incoming().subjectId == existing().subjectId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['basePresent', 'baseTotal', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(subjectId) && isOwner(userId);
+      }
+
+      match /meta/{metaId} {
+        allow get: if isValidId(userId) && isValidId(metaId) && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId) && isValidId(metaId)
+          && isOwner(userId)
+          && isValidUserMeta(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(metaId)
+          && isValidUserMeta(incoming(), userId)
+          && isOwner(userId)
+          && incoming().userId == existing().userId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['lastReadAnnouncementMs', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(metaId) && isOwner(userId);
+      }
+
+      match /personalEvents/{eventId} {
+        allow get: if isValidId(userId) && isValidId(eventId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(eventId)
+          && isOwner(userId)
+          && isValidCalendarEvent(incoming())
+          && incoming().ownerId == userId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(eventId)
+          && isValidCalendarEvent(incoming())
+          && isOwner(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'startDate', 'endDate', 'kind', 'subjectId', 'description', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(eventId) && isOwner(userId);
+      }
+
+      match /tasks/{taskId} {
+        allow get: if isValidId(userId) && isValidId(taskId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(taskId)
+          && isOwner(userId)
+          && isValidChecklistTask(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(taskId)
+          && isValidChecklistTask(incoming(), userId)
+          && isOwner(userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subjectId', 'dueDate', 'completed', 'priority', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(taskId) && isOwner(userId);
+      }
+    }
+
+    // ---------- Non-PII Class Role Directory ----------
+    match /classRoles/{userId} {
+      allow get: if isValidId(userId) && isVerified();
+      allow list: if isVerified() && existing().role in ['admin', 'cr', 'student'];
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isValidClassRole(incoming(), userId)
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().assignedBy == request.auth.uid) ||
+          (request.auth.uid == userId && incoming().role == 'cr' && incoming().assignedBy == request.auth.uid && isAllowlistedCr()) ||
+          (request.auth.uid == userId && incoming().role == 'student' && incoming().assignedBy == request.auth.uid)
+        );
+      allow update: if isValidId(userId)
+        && isValidClassRole(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().assignedBy == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'rollNo', 'assignedBy', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().role == existing().role && incoming().assignedBy == existing().assignedBy && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'rollNo', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // ---------- Shared Class Configuration ----------
+    match /classConfig/{configId} {
+      allow get: if isValidId(configId) && isVerified();
+      allow list: if isVerified() && existing().thresholdPercent >= 50;
+      allow create: if isValidId(configId)
+        && isCrOrAdmin()
+        && isValidClassConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(configId)
+        && isValidClassConfig(incoming())
+        && isCrOrAdmin()
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['semesterName', 'department', 'institute', 'batchSize', 'startDate', 'endDate', 'thresholdPercent', 'updatedBy', 'updatedAt']);
+      allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    // ---------- Shared Subject Catalog ----------
+    match /subjects/{subjectId} {
+      allow get: if isValidId(subjectId) && isVerified();
+      allow list: if isVerified() && existing().credits >= 0;
+      allow create: if isValidId(subjectId)
+        && isCrOrAdmin()
+        && isValidSubject(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(subjectId)
+        && isValidSubject(incoming())
+        && isCrOrAdmin()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'faculty', 'credits', 'colorKey', 'updatedAt']);
+      allow delete: if isValidId(subjectId) && isCrOrAdmin();
+    }
+
+    // ---------- Shared Weekly Timetable Slots ----------
+    match /scheduleSlots/{slotId} {
+      allow get: if isValidId(slotId) && isVerified();
+      allow list: if isVerified() && existing().dayOfWeek >= 1 && existing().dayOfWeek <= 6;
+      allow create: if isValidId(slotId)
+        && isCrOrAdmin()
+        && isValidScheduleSlot(incoming())
+        && exists(/databases/$(database)/documents/subjects/$(incoming().subjectId))
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(slotId)
+        && isValidScheduleSlot(incoming())
+        && isCrOrAdmin()
+        && exists(/databases/$(database)/documents/subjects/$(incoming().subjectId))
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['dayOfWeek', 'startTime', 'endTime', 'subjectId', 'room', 'sessionType', 'updatedAt']);
+      allow delete: if isValidId(slotId) && isCrOrAdmin();
+    }
+
+    // ---------- Mass Bunk & Cancelled Class Events ----------
+    match /cancellations/{cancelId} {
+      allow get: if isValidId(cancelId) && isVerified();
+      allow list: if isVerified() && existing().reason in ['Mass Bunk', 'Faculty Cancelled', 'Institute Holiday', 'Event / Exam'];
+      allow create: if isValidId(cancelId)
+        && isCrOrAdmin()
+        && isValidCancellation(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(cancelId)
+        && isValidCancellation(incoming())
+        && isCrOrAdmin()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['reason', 'note']);
+      allow delete: if isValidId(cancelId) && isCrOrAdmin();
+    }
+
+    // ---------- Extra / Makeup Classes ----------
+    match /extraClasses/{extraId} {
+      allow get: if isValidId(extraId) && isVerified();
+      allow list: if isVerified() && existing().sessionType in ['Lecture', 'Tutorial', 'Lab'];
+      allow create: if isValidId(extraId)
+        && isCrOrAdmin()
+        && isValidExtraClass(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(extraId) && isCrOrAdmin();
+    }
+
+    // ---------- Official CR / Admin Announcements ----------
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && isVerified();
+      allow list: if isVerified() && existing().authorRole in ['admin', 'cr'];
+      allow create: if isValidId(announcementId)
+        && isCrOrAdmin()
+        && isValidAnnouncement(incoming())
+        && incoming().authorId == request.auth.uid
+        && (incoming().authorRole == 'admin' ? isAdmin() : isCrOrAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && isCrOrAdmin()
+        && incoming().authorId == existing().authorId
+        && incoming().authorRole == existing().authorRole
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'priority', 'category', 'pinned', 'updatedAt']);
+      allow delete: if isValidId(announcementId) && isCrOrAdmin();
+    }
+
+    // ---------- Class Chat Messages ----------
+    match /chatMessages/{messageId} {
+      allow get: if isValidId(messageId) && isVerified();
+      allow list: if isVerified() && existing().authorRole in ['admin', 'cr', 'student'];
+      allow create: if isValidId(messageId)
+        && isVerified()
+        && isValidChatMessage(incoming())
+        && incoming().authorId == request.auth.uid
+        && (!('pinned' in incoming()) || incoming().pinned == false || isCrOrAdmin())
+        && (
+          incoming().authorRole == 'student' ||
+          (incoming().authorRole == 'cr' && isCrOrAdmin()) ||
+          (incoming().authorRole == 'admin' && isAdmin())
+        )
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(messageId)
+        && isCrOrAdmin()
+        && isValidChatMessage(incoming())
+        && incoming().authorId == existing().authorId
+        && incoming().authorRole == existing().authorRole
+        && incoming().body == existing().body
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['pinned']);
+      allow delete: if isValidId(messageId) && (isCrOrAdmin() || (isVerified() && existing().authorId == request.auth.uid));
+    }
+
+    // ---------- Multi-Option Class Polls ----------
+    match /polls/{pollId} {
+      allow get: if isValidId(pollId) && isVerified();
+      allow list: if isVerified() && existing().allowMultiple in [true, false];
+      allow create: if isValidId(pollId)
+        && isVerified()
+        && isValidPoll(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(pollId)
+        && isValidPoll(incoming())
+        && (isCrOrAdmin() || (isVerified() && existing().authorId == request.auth.uid))
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['closed', 'appliedCancellationId', 'updatedAt']);
+      allow delete: if isValidId(pollId) && (isCrOrAdmin() || (isVerified() && existing().authorId == request.auth.uid));
+
+      match /votes/{userId} {
+        allow get: if isValidId(pollId) && isValidId(userId) && isVerified();
+        allow list: if isValidId(pollId) && isVerified() && existing().pollId == pollId;
+        allow create: if isValidId(pollId) && isValidId(userId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/polls/$(pollId))
+          && get(/databases/$(database)/documents/polls/$(pollId)).data.closed == false
+          && isValidPollVote(incoming(), pollId, userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(pollId) && isValidId(userId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/polls/$(pollId))
+          && get(/databases/$(database)/documents/polls/$(pollId)).data.closed == false
+          && isValidPollVote(incoming(), pollId, userId)
+          && incoming().pollId == existing().pollId
+          && incoming().userId == existing().userId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['selectedIndexes', 'updatedAt']);
+        allow delete: if isValidId(pollId) && isValidId(userId) && isOwner(userId);
+      }
+    }
+
+    // ---------- Shared Class Academic Calendar ----------
+    match /calendarEvents/{eventId} {
+      allow get: if isValidId(eventId) && isVerified();
+      allow list: if isVerified() && existing().kind in ['exam', 'assignment', 'holiday', 'fest', 'academic'];
+      allow create: if isValidId(eventId)
+        && isCrOrAdmin()
+        && isValidCalendarEvent(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(eventId)
+        && isValidCalendarEvent(incoming())
+        && isCrOrAdmin()
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'startDate', 'endDate', 'kind', 'subjectId', 'description', 'updatedAt']);
+      allow delete: if isValidId(eventId) && isCrOrAdmin();
+    }
+
+    // ---------- Subject Document Space (CR & Admin Uploads, Class Reads) ----------
+    match /subjectResources/{resourceId} {
+      allow get: if isValidId(resourceId) && isVerified();
+      allow list: if isVerified() && existing().category in ['Class Notes', 'PYQ', 'Extra Materials', 'Links', 'Images & Videos'];
+      allow create: if isValidId(resourceId)
+        && isCrOrAdmin()
+        && isValidSubjectResource(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(resourceId) && isCrOrAdmin();
+    }
+
+    // ---------- Pre-authorized CR Email Allowlist (Admin Managed) ----------
+    match /crAllowlist/{allowId} {
+      allow get: if isValidId(allowId) && (isAdmin() || (isVerified() && existing().email == request.auth.token.email.lower()));
+      allow list: if isAdmin() || (isVerified() && existing().email == request.auth.token.email.lower());
+      allow create: if isValidId(allowId)
+        && isAdmin()
+        && isValidCrAllowlist(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(allowId) && isAdmin();
+    }
+
+    // ---------- Request to Admin Inbox ----------
+    match /adminRequests/{requestId} {
+      allow get: if isValidId(requestId) && (isAdmin() || (isVerified() && existing().authorId == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && existing().authorId == request.auth.uid);
+      allow create: if isValidId(requestId)
+        && isVerified()
+        && isValidAdminRequest(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().authorEmail == request.auth.token.email.lower()
+        && incoming().status == 'open'
+        && incoming().adminReply == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isAdmin()
+        && isValidAdminRequest(incoming())
+        && incoming().authorId == existing().authorId
+        && incoming().authorEmail == existing().authorEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'updatedAt']);
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+  }
+}
