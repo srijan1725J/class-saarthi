@@ -1,11 +1,12 @@
-import { useState, type FormEvent } from 'react';
-import { GraduationCap } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
 
 interface StudentOnboardingModalProps {
   open: boolean;
   displayName: string;
   userEmail: string;
   initialRollNo: string;
+  initialBranch?: string;
+  initialYear?: string;
   onComplete: (payload: {
     displayName: string;
     rollNo: string;
@@ -29,21 +30,46 @@ const BRANCH_OPTIONS = [
   'Architecture',
 ];
 
-const YEAR_OPTIONS = ['1st Year', '2nd Year', '3rd Year', '4th Year', '5th Year'];
+const YEAR_OPTIONS = [
+  '1st Year',
+  '2nd Year',
+  '3rd Year',
+  '4th Year',
+  '5th Year',
+];
 
 export function StudentOnboardingModal({
   open,
   displayName,
   userEmail,
   initialRollNo,
+  initialBranch,
+  initialYear,
   onComplete,
 }: StudentOnboardingModalProps) {
   const [name, setName] = useState(displayName);
   const [rollNo, setRollNo] = useState(initialRollNo);
-  const [branch, setBranch] = useState('Chemical Engineering');
-  const [year, setYear] = useState('1st Year');
+  const [branch, setBranch] = useState(initialBranch || 'Chemical Engineering');
+  const [year, setYear] = useState(
+    initialYear && YEAR_OPTIONS.includes(initialYear) ? initialYear : '1st Year'
+  );
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setName(displayName);
+    setRollNo(initialRollNo);
+    setBranch(
+      initialBranch && BRANCH_OPTIONS.includes(initialBranch)
+        ? initialBranch
+        : 'Chemical Engineering'
+    );
+    setYear(
+      initialYear && YEAR_OPTIONS.includes(initialYear) ? initialYear : '1st Year'
+    );
+    setError('');
+  }, [open, displayName, initialRollNo, initialBranch, initialYear]);
 
   if (!open) return null;
 
@@ -71,29 +97,44 @@ export function StudentOnboardingModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/72 backdrop-blur-sm flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="onboarding-title"
     >
-      <div className="glass-panel-strong rounded-3xl w-full max-w-md p-6 sm:p-7 space-y-5">
+      <div
+        className="f-card w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-5 shadow-2xl"
+        style={{ background: 'var(--card)' }}
+      >
         <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#38B2A3]/15 text-[#38B2A3] flex items-center justify-center shrink-0">
-            <GraduationCap className="w-5 h-5" aria-hidden="true" />
+          <div className="w-10 h-10 flex items-center justify-center shrink-0">
+            <img
+              src="/assets/aistudio/swiss-neo-icon-light-transparent_a1e1d96a.png"
+              alt="Class Sarthi"
+              className="w-10 h-10 object-contain"
+            />
           </div>
           <div>
-            <h2 id="onboarding-title" className="text-lg font-semibold text-[#F7F4EF]">
+            <h2
+              id="onboarding-title"
+              className="text-lg font-semibold"
+              style={{ color: 'var(--ink)' }}
+            >
               Complete Student Profile
             </h2>
-            <p className="text-xs text-[#9398AC] mt-1">
-              Welcome <span className="font-mono text-[#F7F4EF]">{userEmail}</span>. Confirm your branch and academic year once to personalize your workspace.
+            <p className="text-xs mt-1" style={{ color: 'var(--mute)' }}>
+              Welcome{' '}
+              <span className="font-mono" style={{ color: 'var(--ink)' }}>
+                {userEmail}
+              </span>
+              . Add your name, branch, and year to personalize your planner.
             </p>
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <label className="block">
-            <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
+            <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--mute)' }}>
               Full Name
             </span>
             <input
@@ -102,50 +143,66 @@ export function StudentOnboardingModal({
               onChange={(e) => setName(e.target.value)}
               maxLength={100}
               required
-              className="w-full px-3 py-2 text-sm border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3]"
+              className="f-input text-sm"
             />
           </label>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <label className="block">
-              <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
-                Branch
-              </span>
-              <select
-                value={branch}
-                onChange={(e) => setBranch(e.target.value)}
-                required
-                className="w-full px-3 py-2 text-sm border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3]"
-              >
-                {BRANCH_OPTIONS.map((b) => (
-                  <option key={b} value={b}>
+          <div>
+            <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--mute)' }}>
+              Branch
+            </span>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Branch">
+              {BRANCH_OPTIONS.map((b) => {
+                const active = branch === b;
+                return (
+                  <button
+                    key={b}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setBranch(b)}
+                    className="px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer"
+                    style={{
+                      background: active ? 'var(--grad)' : 'var(--well)',
+                      color: active ? 'var(--on)' : 'var(--mute)',
+                      border: active ? '1px solid transparent' : '1px solid var(--line)',
+                    }}
+                  >
                     {b}
-                  </option>
-                ))}
-              </select>
-            </label>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-            <label className="block">
-              <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
-                Year
-              </span>
-              <select
-                value={year}
-                onChange={(e) => setYear(e.target.value)}
-                required
-                className="w-full px-3 py-2 text-sm border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3]"
-              >
-                {YEAR_OPTIONS.map((y) => (
-                  <option key={y} value={y}>
+          <div>
+            <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--mute)' }}>
+              Year
+            </span>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Year">
+              {YEAR_OPTIONS.map((y) => {
+                const active = year === y;
+                return (
+                  <button
+                    key={y}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setYear(y)}
+                    className="px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer"
+                    style={{
+                      background: active ? 'var(--grad)' : 'var(--well)',
+                      color: active ? 'var(--on)' : 'var(--mute)',
+                      border: active ? '1px solid transparent' : '1px solid var(--line)',
+                    }}
+                  >
                     {y}
-                  </option>
-                ))}
-              </select>
-            </label>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <label className="block">
-            <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
+            <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--mute)' }}>
               Roll Number (optional)
             </span>
             <input
@@ -154,7 +211,7 @@ export function StudentOnboardingModal({
               onChange={(e) => setRollNo(e.target.value)}
               maxLength={32}
               placeholder="e.g. 25114021"
-              className="w-full px-3 py-2 text-sm font-mono border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3]"
+              className="f-input text-sm font-mono"
             />
           </label>
 
@@ -167,9 +224,9 @@ export function StudentOnboardingModal({
           <button
             type="submit"
             disabled={saving}
-            className="w-full py-2.5 text-sm font-semibold bg-[#38B2A3] text-[#071312] rounded-xl hover:bg-[#49C2B3] disabled:opacity-50 transition-colors cursor-pointer"
+            className="f-btn f-btn-hot w-full text-sm disabled:opacity-50"
           >
-            {saving ? 'Saving...' : 'Enter ChemDesk'}
+            {saving ? 'Saving...' : 'Enter Class Sarthi'}
           </button>
         </form>
       </div>

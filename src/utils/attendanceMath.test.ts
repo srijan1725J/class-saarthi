@@ -4,8 +4,10 @@ import {
   calculateAttendanceMetrics,
   computeSubjectAttendance,
   computeOverallAttendance,
+  isLabSubject,
   simulateWhatIf,
 } from './attendanceMath';
+import { DEFAULT_SLOTS, DEFAULT_SUBJECTS } from '../data/seedData';
 import { parseScheduleCSV } from './scheduleParser';
 import type {
   AttendanceRecord,
@@ -245,4 +247,78 @@ test('parseScheduleCSV validates headers, times, and deduplicates subjects', () 
   assert.equal(res.slots[1].startTime, '09:00');
   assert.equal(res.slots[1].sessionType, 'Tutorial');
   assert.equal(res.errors.length, 1);
+});
+
+test('buildCalendarHolidayCancellations expands 2027 gazetted holidays and prefers specific single-day holiday names', async () => {
+  const { buildCalendarHolidayCancellations, computeProjectedSemesterTotal } = await import('./attendanceMath');
+  const { NITRR_SPRING_2027_EVENTS } = await import('../data/academicCalendar2027');
+
+  const auto = buildCalendarHolidayCancellations(NITRR_SPRING_2027_EVENTS, []);
+  const byDate = new Map(auto.map((c) => [c.date, c]));
+
+  assert.equal(byDate.get('2027-01-26')?.note, 'Republic Day');
+  assert.equal(byDate.get('2027-03-10')?.note, 'Id-ul-Fitr'); // overrides multi-day midsem label
+  assert.equal(byDate.get('2027-03-23')?.note, 'Holi'); // overrides multi-day Holi Break label
+  assert.equal(byDate.get('2027-03-26')?.note, 'Good Friday');
+  assert.equal(byDate.get('2027-04-15')?.note, 'Ram Navmi');
+  assert.equal(byDate.get('2027-04-19')?.note, 'Mahavir Jayanti');
+  assert.equal(byDate.get('2027-03-09')?.note, 'Midsemester Theory Exams');
+  assert.equal(byDate.get('2027-08-15')?.reason, 'Institute Holiday');
+  assert.equal(byDate.get('2027-10-29')?.note, 'Diwali (Deepawali)');
+  assert.equal(byDate.get('2027-12-25')?.note, 'Christmas Day');
+
+  // Verify medical leave reduces projected totalPossible & remainingScheduled
+  const subject: Subject = {
+    id: 'sub-ee101',
+    code: 'EE101',
+    name: 'Basic Electrical Engineering',
+    faculty: 'Prof. Rao',
+    credits: 4,
+    colorKey: 'blue',
+    createdBy: 'cr',
+  };
+  const slots: ScheduleSlot[] = [
+    { id: 's-tue', dayOfWeek: 2, startTime: '09:00', endTime: '10:00', subjectId: 'sub-ee101', room: 'LH-105', sessionType: 'Lecture', createdBy: 'cr' },
+  ];
+  // Tuesdays Jan 5, 12, 19, 26 (Jan 26 is Republic Day => 3 conducted possibilities)
+  const projNoMed = computeProjectedSemesterTotal(subject, slots, auto, '2027-01-04', '2027-01-31', [], 0, 1, 0);
+  const projWithMed = computeProjectedSemesterTotal(subject, slots, auto, '2027-01-04', '2027-01-31', [], 0, 1, 1);
+  assert.equal(projNoMed.totalPossible, 3);
+  assert.equal(projWithMed.totalPossible, 2);
+  assert.equal(projWithMed.remainingScheduled, 1);
+});
+
+test('isLabSubject distinguishes theory classes from standalone once-a-week labs', () => {
+  const chemClass = DEFAULT_SUBJECTS.find((s) => s.id === 'sub-ch101');
+  const chemLab = DEFAULT_SUBJECTS.find((s) => s.id === 'sub-ch101-lab');
+  assert.ok(chemClass && chemLab);
+  assert.equal(isLabSubject(chemClass, DEFAULT_SLOTS), false);
+  assert.equal(isLabSubject(chemLab, DEFAULT_SLOTS), true);
+
+  // Every lab subject in default seed runs once a week and has no lecture slots mixed in
+  const labSubjects = DEFAULT_SUBJECTS.filter((s) => isLabSubject(s, DEFAULT_SLOTS));
+  const theorySubjects = DEFAULT_SUBJECTS.filter((s) => !isLabSubject(s, DEFAULT_SLOTS));
+  assert.equal(theorySubjects.length, 5);
+  assert.equal(labSubjects.length, 7);
+  for (const lab of labSubjects) {
+    const labSlots = DEFAULT_SLOTS.filter((slot) => slot.subjectId === lab.id);
+    assert.equal(labSlots.length, 1, `${lab.name} should meet once a week`);
+    assert.equal(labSlots[0].sessionType, 'Lab');
+  }
+
+  // Fallback by name when a newly created subject has no slots yet
+  assert.equal(
+    isLabSubject(
+      { id: 'tmp-1', code: 'CS101P', name: 'Data Structures Lab', faculty: '', credits: 1, colorKey: 'teal', createdBy: 'cr' },
+      []
+    ),
+    true
+  );
+  assert.equal(
+    isLabSubject(
+      { id: 'tmp-2', code: 'CS101', name: 'Data Structures', faculty: '', credits: 3, colorKey: 'teal', createdBy: 'cr' },
+      []
+    ),
+    false
+  );
 });

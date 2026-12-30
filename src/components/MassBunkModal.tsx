@@ -77,7 +77,7 @@ export function MassBunkModal({
     [subjects]
   );
 
-  if (!open) return null;
+  if (!open || !canManageClassWide) return null;
 
   const effectiveSlotId =
     slotId && daySlots.some((s) => s.id === slotId) ? slotId : daySlots[0]?.id || '';
@@ -125,44 +125,47 @@ export function MassBunkModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/68 backdrop-blur-sm flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="mass-bunk-title"
+      onClick={onClose}
     >
-      <div className="glass-panel-strong rounded-3xl w-full max-w-lg p-6">
-        <div className="flex items-start justify-between gap-4 mb-4">
+      <div
+        className="f-card w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 sm:p-6 shadow-2xl"
+        style={{ background: 'var(--card)' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          className="flex items-start justify-between gap-4 pb-3.5 mb-4"
+          style={{ borderBottom: '1px solid var(--line)' }}
+        >
           <div>
             <h2
               id="mass-bunk-title"
-              className="text-lg font-semibold text-[#F7F4EF]"
+              className="text-lg font-semibold"
+              style={{ color: 'var(--ink)' }}
             >
               Log Mass Bunk or Cancellation
             </h2>
-            <p className="text-sm text-[#9398AC] mt-1">
-              Cancelled classes are excluded from total conducted classes so attendance percentages stay accurate.
+            <p className="text-xs mt-1" style={{ color: 'var(--mute)' }}>
+              Cancelled classes are excluded from total conducted classes so attendance stays accurate.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close mass bunk modal"
-            className="p-2 text-[#9398AC] hover:text-[#F7F4EF] rounded-lg hover:bg-white/[0.07] transition-colors cursor-pointer"
+            className="f-ic !w-9 !h-9 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {!canManageClassWide && (
-          <div className="mb-4 p-3 rounded-lg bg-[#E5A952]/10 border border-[#E5A952]/30 text-xs text-[#E5A952]">
-            Only CR or Admin can publish class-wide cancellations when signed in. Ask your CR to log this event.
-          </div>
-        )}
-
         <form onSubmit={handleFormSubmit} className="space-y-4">
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             <label className="block">
-              <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
+              <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--mute)' }}>
                 Date
               </span>
               <input
@@ -170,38 +173,43 @@ export function MassBunkModal({
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 required
-                className="w-full sm:w-52 px-3 py-2 text-sm border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3]"
+                className="f-input sm:w-52 text-sm"
               />
             </label>
 
             <div>
-              <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
+              <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--mute)' }}>
                 Reason
               </span>
-              <div className="flex flex-wrap gap-1.5">
-                {REASONS.map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => setReason(r)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
-                      reason === r
-                        ? 'bg-[#F2A65A]/20 border-[#F2A65A]/60 text-[#F7F4EF]'
-                        : 'bg-[#0B0D16]/75 border-white/[0.08] text-[#9398AC] hover:text-[#F7F4EF] hover:border-white/[0.2]'
-                    }`}
-                  >
-                    {r}
-                  </button>
-                ))}
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Cancellation reason">
+                {REASONS.map((r) => {
+                  const active = reason === r;
+                  return (
+                    <button
+                      key={r}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setReason(r)}
+                      className="px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer"
+                      style={{
+                        background: active ? 'var(--grad)' : 'var(--well)',
+                        color: active ? 'var(--on)' : 'var(--mute)',
+                        border: active ? '1px solid transparent' : '1px solid var(--line)',
+                      }}
+                    >
+                      {r}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
 
           <div>
-            <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
+            <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--mute)' }}>
               Cancellation Scope
             </span>
-            <div className="grid grid-cols-3 gap-1 p-1 bg-[#0B0D16]/75 border border-white/[0.08] rounded-lg">
+            <div className="f-seg w-full grid grid-cols-3" role="group" aria-label="Cancellation scope">
               {(
                 [
                   { id: 'slot', label: 'Single Class' },
@@ -212,12 +220,9 @@ export function MassBunkModal({
                 <button
                   key={item.id}
                   type="button"
+                  aria-pressed={scope === item.id}
                   onClick={() => setScope(item.id)}
-                  className={`px-2 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                    scope === item.id
-                      ? 'bg-[#1C2327] text-[#F7F4EF]'
-                      : 'text-[#8B90A3] hover:text-[#F7F4EF]'
-                  }`}
+                  className="whitespace-nowrap"
                 >
                   {item.label}
                 </button>
@@ -227,11 +232,11 @@ export function MassBunkModal({
 
           {scope === 'slot' && (
             <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-[#9398AC]">
+              <span className="block text-xs font-medium" style={{ color: 'var(--mute)' }}>
                 Scheduled Class on {date}
               </span>
               {daySlots.length === 0 ? (
-                <p className="text-xs text-[#8B90A3] py-2">
+                <p className="text-xs py-2" style={{ color: 'var(--mute)' }}>
                   No classes scheduled on this date (Sunday or empty schedule day).
                 </p>
               ) : (
@@ -243,14 +248,21 @@ export function MassBunkModal({
                       <button
                         key={slot.id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => setSlotId(slot.id)}
-                        className={`w-full text-left px-3 py-2 text-xs rounded-xl border transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[#38B2A3]/20 border-[#38B2A3]/60 text-[#F7F4EF] font-medium'
-                            : 'bg-[#0B0D16]/75 border-white/[0.08] text-[#CFD2DF] hover:border-white/[0.2]'
-                        }`}
+                        className="w-full text-left px-3 py-2 text-xs rounded-xl transition-colors cursor-pointer"
+                        style={{
+                          background: active
+                            ? 'color-mix(in srgb, var(--sun) 18%, var(--well))'
+                            : 'var(--well)',
+                          border: active
+                            ? '1px solid var(--sun)'
+                            : '1px solid var(--line)',
+                          color: 'var(--ink)',
+                          fontWeight: active ? 600 : 500,
+                        }}
                       >
-                        <span className="font-mono text-[#9398AC] mr-2">
+                        <span className="font-mono mr-2" style={{ color: 'var(--mute)' }}>
                           {slot.startTime}–{slot.endTime}
                         </span>
                         {sub?.name ?? 'Class'} · {slot.sessionType}
@@ -264,22 +276,24 @@ export function MassBunkModal({
 
           {scope === 'subject' && (
             <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-[#9398AC]">
+              <span className="block text-xs font-medium" style={{ color: 'var(--mute)' }}>
                 Subject
               </span>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Subject">
                 {subjects.map((sub) => {
                   const active = subjectId === sub.id;
                   return (
                     <button
                       key={sub.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setSubjectId(sub.id)}
-                      className={`px-3 py-1.5 text-xs rounded-xl border transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[#38B2A3]/20 border-[#38B2A3]/60 text-[#F7F4EF] font-medium'
-                          : 'bg-[#0B0D16]/75 border-white/[0.08] text-[#CFD2DF] hover:border-white/[0.2]'
-                      }`}
+                      className="px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer"
+                      style={{
+                        background: active ? 'var(--grad)' : 'var(--well)',
+                        color: active ? 'var(--on)' : 'var(--mute)',
+                        border: active ? '1px solid transparent' : '1px solid var(--line)',
+                      }}
                     >
                       {sub.name}
                     </button>
@@ -290,7 +304,7 @@ export function MassBunkModal({
           )}
 
           <label className="block">
-            <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
+            <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--mute)' }}>
               Note (optional)
             </span>
             <textarea
@@ -299,7 +313,7 @@ export function MassBunkModal({
               maxLength={300}
               rows={2}
               placeholder="e.g. Unanimous batch mass bunk agreed in class group."
-              className="w-full px-3 py-2 text-sm border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3] resize-none"
+              className="f-input text-sm resize-none"
             />
           </label>
 
@@ -309,18 +323,21 @@ export function MassBunkModal({
             </p>
           )}
 
-          <div className="flex items-center justify-end gap-3 pt-2 border-t border-white/[0.08]">
+          <div
+            className="flex items-center justify-end gap-2 pt-3"
+            style={{ borderTop: '1px solid var(--line)' }}
+          >
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-[#9398AC] hover:text-[#F7F4EF] hover:bg-white/[0.07] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className="f-btn !min-h-[38px] text-xs"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving || !canManageClassWide}
-              className="px-4 py-2 text-sm font-semibold text-[#071312] bg-[#38B2A3] rounded-lg hover:bg-[#49C2B3] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+              className="f-btn f-btn-hot !min-h-[38px] text-xs disabled:opacity-50"
             >
               {saving ? 'Saving...' : 'Confirm Cancellation'}
             </button>

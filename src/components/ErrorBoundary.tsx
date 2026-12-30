@@ -30,19 +30,29 @@ export class ErrorBoundary extends Component<Props, State> {
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#0B0D16]/75 flex items-center justify-center p-6">
-          <div className="max-w-md w-full glass-panel-strong rounded-3xl p-8">
-            <div className="flex items-center gap-3 text-[#F87171] mb-3">
-              <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
-              <h1 className="text-lg font-semibold">Something went wrong</h1>
+        <div
+          className="min-h-screen flex items-center justify-center p-6"
+          style={{ background: 'var(--bg)' }}
+        >
+          <div className="max-w-md w-full f-card p-8 shadow-2xl">
+            <div className="flex items-center gap-3 mb-4">
+              <img
+                src="/assets/aistudio/swiss-neo-icon-light-transparent_a1e1d96a.png"
+                alt="Class-Sarthi"
+                className="w-9 h-9 object-contain shrink-0"
+              />
+              <div className="flex items-center gap-2 text-[#F87171]">
+                <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
+                <h1 className="text-lg font-semibold">Something went wrong</h1>
+              </div>
             </div>
-            <p className="text-sm text-[#9398AC] mb-6 break-words">
+            <p className="text-sm mb-6 break-words" style={{ color: 'var(--mute)' }}>
               {this.state.message}
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-[#071312] bg-[#38B2A3] rounded-lg hover:bg-[#49C2B3] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="f-btn f-btn-hot text-sm whitespace-nowrap shrink-0"
             >
               <RotateCcw className="w-4 h-4" aria-hidden="true" />
               Reload Portal

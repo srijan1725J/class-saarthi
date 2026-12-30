@@ -24,19 +24,19 @@ interface AdminRequestsPanelProps {
   onDeleteRequest: (requestId: string) => Promise<void> | void;
 }
 
-const CATEGORIES: AdminRequestCategory[] = [
-  'Feature Request',
-  'General',
-  'Role / CR Access',
-  'Schedule Issue',
-  'Subject / Vault',
-  'Attendance Help',
+const CATEGORIES: Array<{ id: AdminRequestCategory; label: string }> = [
+  { id: 'General', label: 'General' },
+  { id: 'Role / CR Access', label: 'CR Access' },
+  { id: 'Feature Request', label: 'Feature' },
+  { id: 'Schedule Issue', label: 'Schedule' },
+  { id: 'Subject / Vault', label: 'Notes' },
+  { id: 'Attendance Help', label: 'Attendance' },
 ];
 
-const STATUS_STYLE: Record<AdminRequestStatus, string> = {
-  open: 'text-[#E5A952]',
-  reviewed: 'text-[#38B2A3]',
-  resolved: 'text-[#4ADE80]',
+const STATUS_LABEL: Record<AdminRequestStatus, { text: string; color: string }> = {
+  open: { text: 'Open', color: 'var(--sun)' },
+  reviewed: { text: 'Seen', color: 'var(--accent-teal)' },
+  resolved: { text: 'Done', color: 'var(--accent-teal)' },
 };
 
 export function AdminRequestsPanel({
@@ -49,9 +49,8 @@ export function AdminRequestsPanel({
 }: AdminRequestsPanelProps) {
   const isAdmin = currentRole === 'admin';
 
-  // Composer state for Students & CRs
-  const [category, setCategory] = useState<AdminRequestCategory>('Feature Request');
-  const [subject, setSubject] = useState('');
+  // Simple student / CR composer
+  const [category, setCategory] = useState<AdminRequestCategory>('General');
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
   const [formMsg, setFormMsg] = useState('');
@@ -65,26 +64,25 @@ export function AdminRequestsPanel({
     e.preventDefault();
     setFormErr('');
     setFormMsg('');
-    if (subject.trim().length < 2) {
-      setFormErr('Please enter a short subject line.');
+    const cleanMsg = message.trim();
+    if (cleanMsg.length < 4) {
+      setFormErr('Please write a short message first.');
       return;
     }
-    if (message.trim().length < 4) {
-      setFormErr('Please write a brief message describing your request.');
-      return;
-    }
+    const autoSubject =
+      cleanMsg.length > 60 ? `${cleanMsg.slice(0, 57).trimEnd()}...` : cleanMsg;
+
     setSending(true);
     try {
       await onCreateRequest({
         category,
-        subject: subject.trim(),
-        message: message.trim(),
+        subject: autoSubject,
+        message: cleanMsg,
       });
-      setSubject('');
       setMessage('');
-      setFormMsg('Sent directly to the Admin inbox.');
+      setFormMsg('Message sent to the admin.');
     } catch (err) {
-      setFormErr(err instanceof Error ? err.message : 'Unable to send request.');
+      setFormErr(err instanceof Error ? err.message : 'Unable to send message.');
     } finally {
       setSending(false);
     }
@@ -94,6 +92,7 @@ export function AdminRequestsPanel({
     ? requests
     : requests.filter((r) => r.authorId === currentUserId);
   const featureCount = scopedRequests.filter((r) => r.category === 'Feature Request').length;
+  const openCount = scopedRequests.filter((r) => r.status === 'open').length;
   const visibleRequests = isAdmin
     ? scopedRequests.filter((r) =>
         filter === 'features'
@@ -105,40 +104,41 @@ export function AdminRequestsPanel({
     : scopedRequests;
 
   return (
-    <section className="glass-panel rounded-3xl overflow-hidden">
-      <div className="p-5 sm:px-6 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+    <section className="f-card overflow-hidden">
+      <div
+        className="p-5 sm:px-6 flex flex-wrap items-center justify-between gap-2.5"
+        style={{ borderBottom: '1px solid var(--line)' }}
+      >
         <div>
-          <h2 className="text-base font-semibold text-[#F7F4EF] flex items-center gap-2">
-            <Inbox className="w-4 h-4 text-[#E5A952]" aria-hidden="true" />
-            {isAdmin ? 'Admin Request Inbox' : 'Request to Admin'}
+          <h2
+            className="text-base font-semibold flex items-center gap-2"
+            style={{ color: 'var(--ink)' }}
+          >
+            <Inbox className="w-4 h-4" style={{ color: 'var(--sun)' }} aria-hidden="true" />
+            {isAdmin ? 'Admin Inbox' : 'Message Admin'}
           </h2>
-          <p className="text-xs text-[#9398AC] mt-0.5">
+          <p className="text-xs mt-0.5" style={{ color: 'var(--mute)' }}>
             {isAdmin
-              ? 'Messages submitted by students and CRs arrive directly in your login here.'
-              : 'Send a direct message to the site admin for CR access, timetable fixes, or vault updates.'}
+              ? 'Messages from students and CRs.'
+              : 'Pick a topic and send a quick note.'}
           </p>
         </div>
+
         {isAdmin && (
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="f-seg" role="group" aria-label="Filter requests">
             {(
               [
                 { id: 'all', label: `All (${requests.length})` },
-                { id: 'features', label: `Features (${featureCount})` },
-                {
-                  id: 'open',
-                  label: `Open (${requests.filter((r) => r.status === 'open').length})`,
-                },
+                { id: 'features', label: `Ideas (${featureCount})` },
+                { id: 'open', label: `Open (${openCount})` },
               ] as const
             ).map((chip) => (
               <button
                 key={chip.id}
                 type="button"
+                aria-pressed={filter === chip.id}
                 onClick={() => setFilter(chip.id)}
-                className={`px-2.5 py-1 rounded-xl text-[11px] font-medium border transition-colors cursor-pointer ${
-                  filter === chip.id
-                    ? 'bg-[#F2A65A]/20 border-[#F2A65A]/45 text-[#F2A65A]'
-                    : 'bg-white/[0.04] border-white/[0.08] text-[#9398AC] hover:text-[#F7F4EF]'
-                }`}
+                className="text-[11.5px] px-2.5 min-h-[30px]"
               >
                 {chip.label}
               </button>
@@ -147,40 +147,38 @@ export function AdminRequestsPanel({
         )}
       </div>
 
-      {/* Composer for non-admins */}
+      {/* Simple Composer for Students & CRs (button topics, NO dropdowns) */}
       {!isAdmin && (
         <form
           onSubmit={handleSubmit}
-          className="p-5 sm:px-6 border-b border-white/[0.08] space-y-3 bg-[#0B0D16]/75/40"
+          className="p-5 sm:px-6 space-y-3"
+          style={{
+            borderBottom: '1px solid var(--line)',
+            background: 'color-mix(in srgb, var(--well) 55%, transparent)',
+          }}
         >
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label className="block">
-              <span className="block text-xs text-[#9398AC] mb-1">Category</span>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value as AdminRequestCategory)}
-                className="w-full px-3 py-2 text-xs border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF]"
-              >
-                {CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block sm:col-span-2">
-              <span className="block text-xs text-[#9398AC] mb-1">Subject</span>
-              <input
-                type="text"
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                maxLength={140}
-                required
-                placeholder="e.g. Requesting CR access for 2nd Sem Chem Engg"
-                className="w-full px-3 py-2 text-xs border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3]"
-              />
-            </label>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Message topic">
+            {CATEGORIES.map((c) => {
+              const active = category === c.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setCategory(c.id)}
+                  className="px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer"
+                  style={{
+                    background: active ? 'var(--grad)' : 'var(--well)',
+                    color: active ? 'var(--on)' : 'var(--mute)',
+                    border: active ? '1px solid transparent' : '1px solid var(--line)',
+                  }}
+                >
+                  {c.label}
+                </button>
+              );
+            })}
           </div>
+
           <textarea
             value={message}
             onChange={(e) => setMessage(e.target.value)}
@@ -188,20 +186,22 @@ export function AdminRequestsPanel({
             rows={3}
             required
             placeholder="Write your message for the admin..."
-            className="w-full px-3 py-2 text-xs border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3] resize-none"
+            aria-label="Message for the admin"
+            className="f-input w-full resize-none"
           />
+
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs">
-              {formErr && <span className="text-[#F87171]">{formErr}</span>}
-              {formMsg && <span className="text-[#4ADE80]">{formMsg}</span>}
+            <span className="text-xs min-h-[16px]">
+              {formErr && <span style={{ color: 'var(--hot)' }}>{formErr}</span>}
+              {formMsg && <span style={{ color: 'var(--accent-teal)' }}>{formMsg}</span>}
             </span>
             <button
               type="submit"
               disabled={sending}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#38B2A3] text-[#071312] rounded-lg hover:bg-[#49C2B3] disabled:opacity-50 cursor-pointer"
+              className="f-btn f-btn-hot inline-flex items-center gap-1.5 text-xs disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" aria-hidden="true" />
-              {sending ? 'Sending...' : 'Send to Admin'}
+              {sending ? 'Sending...' : 'Send Message'}
             </button>
           </div>
         </form>
@@ -209,75 +209,79 @@ export function AdminRequestsPanel({
 
       {/* Request List */}
       {visibleRequests.length === 0 ? (
-        <p className="p-8 text-center text-xs text-[#8B90A3]">
+        <p className="p-8 text-center text-xs" style={{ color: 'var(--mute)' }}>
           {isAdmin
-            ? 'No incoming requests from students or CRs yet.'
-            : 'You have not sent any requests to the admin yet.'}
+            ? 'No messages waiting right now.'
+            : 'No messages sent yet.'}
         </p>
       ) : (
-        <ul className="divide-y divide-white/[0.06]/70">
-          {visibleRequests.map((req) => {
+        <ul>
+          {visibleRequests.map((req, idx) => {
             const draft = replyDrafts[req.id] ?? req.adminReply ?? '';
+            const statusMeta = STATUS_LABEL[req.status];
             return (
-              <li key={req.id} className="p-5 sm:px-6 space-y-3">
+              <li
+                key={req.id}
+                className="p-5 sm:px-6 space-y-2.5"
+                style={{ borderTop: idx > 0 ? '1px solid var(--line)' : 'none' }}
+              >
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-mono text-[#8B90A3]">
-                      <span className={`font-semibold uppercase ${STATUS_STYLE[req.status]}`}>
-                        {req.status}
-                      </span>
-                      {' · '}
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className="flex flex-wrap items-center gap-2 text-[11px] font-medium"
+                      style={{ color: 'var(--mute)' }}
+                    >
                       <span
-                        className={
-                          req.category === 'Feature Request'
-                            ? 'text-[#F2A65A] font-medium inline-flex items-center gap-1'
-                            : ''
-                        }
+                        className="font-semibold uppercase tracking-wide"
+                        style={{ color: statusMeta.color }}
                       >
+                        {statusMeta.text}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1" style={{ color: req.category === 'Feature Request' ? 'var(--sun)' : 'var(--mute)' }}>
                         {req.category === 'Feature Request' && (
-                          <Lightbulb className="w-3 h-3 inline -mt-0.5" aria-hidden="true" />
+                          <Lightbulb className="w-3 h-3" aria-hidden="true" />
                         )}
                         {req.category}
                       </span>
-                      {' · '}
-                      <span className="font-sans text-[#9398AC]">
-                        {req.authorName} ({req.authorRole.toUpperCase()})
+                      <span aria-hidden="true">·</span>
+                      <span style={{ color: 'var(--ink)' }}>
+                        {req.authorName}
                       </span>
-                      {req.branch && (
-                        <>
-                          {' · '}
-                          <span className="font-sans">
-                            {req.branch}
-                            {req.year ? `, ${req.year}` : ''}
-                          </span>
-                        </>
+                      {isAdmin && req.authorRole !== 'student' && (
+                        <span className="uppercase text-[10px] opacity-80">
+                          ({req.authorRole})
+                        </span>
                       )}
-                    </p>
-                    <h3 className="text-sm font-semibold text-[#F7F4EF] mt-1">
-                      {req.subject}
-                    </h3>
-                    <p className="text-xs text-[#9398AC] mt-1 leading-relaxed whitespace-pre-wrap">
+                    </div>
+                    <p
+                      className="text-sm mt-1.5 leading-relaxed whitespace-pre-wrap"
+                      style={{ color: 'var(--ink)' }}
+                    >
                       {req.message}
                     </p>
-                    {isAdmin && (
-                      <p className="text-[11px] font-mono text-[#8B90A3] mt-1">
-                        From: {req.authorEmail}
+                    {isAdmin && req.authorEmail && (
+                      <p className="text-[11px] mt-1" style={{ color: 'var(--mute)' }}>
+                        {req.authorEmail}
+                        {req.branch ? ` · ${req.branch}` : ''}
+                        {req.year ? `, ${req.year}` : ''}
                       </p>
                     )}
                   </div>
+
                   {isAdmin && (
                     <button
                       type="button"
                       onClick={() => onDeleteRequest(req.id)}
-                      aria-label={`Delete request ${req.subject}`}
-                      className="p-1.5 text-[#8B90A3] hover:text-[#F87171] hover:bg-[#F87171]/10 rounded-lg cursor-pointer shrink-0"
+                      aria-label="Delete message"
+                      className="p-2 rounded-xl transition-colors cursor-pointer shrink-0"
+                      style={{ color: 'var(--mute)', background: 'var(--well)' }}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </div>
 
-                {/* Admin Reply Controls vs Student Read-only Reply */}
                 {isAdmin ? (
                   <div className="flex flex-col sm:flex-row gap-2 pt-1">
                     <input
@@ -286,37 +290,46 @@ export function AdminRequestsPanel({
                       onChange={(e) =>
                         setReplyDrafts((prev) => ({ ...prev, [req.id]: e.target.value }))
                       }
-                      placeholder="Write reply visible to sender..."
+                      placeholder="Write a reply..."
                       maxLength={1000}
-                      className="flex-1 min-w-0 px-3 py-1.5 text-xs border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3]"
+                      className="f-input flex-1 min-w-0 text-xs"
                     />
-                    <div className="flex items-center gap-2 shrink-0">
-                      <select
-                        aria-label={`Status for ${req.subject}`}
-                        value={req.status}
-                        onChange={(e) =>
-                          onUpdateRequest(req.id, e.target.value as AdminRequestStatus, draft)
-                        }
-                        className="px-2.5 py-1.5 text-xs border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF]"
-                      >
-                        <option value="open">Open</option>
-                        <option value="reviewed">Reviewed</option>
-                        <option value="resolved">Resolved</option>
-                      </select>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <div className="f-seg" role="group" aria-label="Status">
+                        {(['open', 'reviewed', 'resolved'] as const).map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            aria-pressed={req.status === st}
+                            onClick={() => onUpdateRequest(req.id, st, draft)}
+                            className="px-2.5 min-h-[30px] text-[11px]"
+                          >
+                            {STATUS_LABEL[st].text}
+                          </button>
+                        ))}
+                      </div>
                       <button
                         type="button"
                         onClick={() => onUpdateRequest(req.id, 'resolved', draft)}
-                        className="px-3 py-1.5 text-xs font-semibold bg-[#38B2A3] text-[#071312] rounded-lg hover:bg-[#49C2B3] whitespace-nowrap cursor-pointer"
+                        className="f-btn f-btn-hot text-xs py-1.5 px-3 whitespace-nowrap"
                       >
-                        Reply & Resolve
+                        Reply
                       </button>
                     </div>
                   </div>
                 ) : (
                   req.adminReply && (
-                    <div className="p-3 rounded-lg bg-[#0B0D16]/75 border border-white/[0.08] text-xs">
-                      <p className="text-[#38B2A3] font-medium mb-0.5">Admin Reply</p>
-                      <p className="text-[#F7F4EF]">{req.adminReply}</p>
+                    <div
+                      className="p-3 rounded-xl text-xs"
+                      style={{
+                        background: 'var(--well)',
+                        border: '1px solid var(--line)',
+                      }}
+                    >
+                      <p className="font-semibold mb-0.5" style={{ color: 'var(--accent-teal)' }}>
+                        Admin reply
+                      </p>
+                      <p style={{ color: 'var(--ink)' }}>{req.adminReply}</p>
                     </div>
                   )
                 )}

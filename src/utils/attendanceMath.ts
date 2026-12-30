@@ -2,6 +2,7 @@ import type {
   AttendanceHealth,
   AttendanceRecord,
   AttendanceStats,
+  CalendarEvent,
   CancellationEvent,
   DailySessionOccurrence,
   ExtraClassSession,
@@ -83,6 +84,63 @@ export function findMatchingCancellation(
   return dayMatch ?? null;
 }
 
+const OFFICIAL_NO_CLASS_EVENT_IDS = new Set(['cal-2027-midsem-theory']);
+export const OFFICIAL_CALENDAR_CREATED_BY = 'official-calendar';
+
+/**
+ * Expands official holiday events (and written midsem exam break) from calendarEvents
+ * into read-only full-day CancellationEvent entries so attendance totals and daily
+ * class cards exclude gazetted holidays automatically without duplicating manual cancellations.
+ */
+export function buildCalendarHolidayCancellations(
+  calendarEvents: CalendarEvent[],
+  existingCancellations: CancellationEvent[] = []
+): CancellationEvent[] {
+  const manualDayDates = new Set(
+    existingCancellations.filter((c) => c.scope === 'day').map((c) => c.date)
+  );
+  const byDate = new Map<string, CancellationEvent>();
+
+  for (const ev of calendarEvents) {
+    const isHoliday = ev.kind === 'holiday';
+    const isNonTeachingExam =
+      ev.source === 'official-pdf' && OFFICIAL_NO_CLASS_EVENT_IDS.has(ev.id);
+    if (!isHoliday && !isNonTeachingExam) continue;
+    if (!ev.startDate || !ev.endDate || ev.startDate > ev.endDate) continue;
+
+    const cursor = parseDateISO(ev.startDate);
+    const end = parseDateISO(ev.endDate);
+    let steps = 0;
+
+    while (cursor <= end && steps < 180) {
+      steps += 1;
+      const dateStr = formatDateISO(cursor);
+      // Skip if manual day cancellation already covers this date or a specific gazetted holiday already registered
+      if (!manualDayDates.has(dateStr)) {
+        const existing = byDate.get(dateStr);
+        const isSpecificSingleDay = ev.startDate === ev.endDate;
+        if (!existing || isSpecificSingleDay) {
+          byDate.set(dateStr, {
+            id: `auto-hol-${dateStr}`,
+            date: dateStr,
+            scope: 'day',
+            slotId: '',
+            subjectId: '',
+            reason: isHoliday ? 'Institute Holiday' : 'Event / Exam',
+            note: ev.title,
+            createdBy: OFFICIAL_CALENDAR_CREATED_BY,
+            createdByName: 'Official Calendar',
+            createdAtMs: ev.createdAtMs,
+          });
+        }
+      }
+      cursor.setDate(cursor.getDate() + 1);
+    }
+  }
+
+  return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+}
+
 /**
  * Calculates attendance percentage, status, bunk margin, and recovery requirement.
  * Threshold defaults to 75 (for 75% mandatory attendance).
@@ -97,7 +155,8 @@ export function calculateAttendanceMetrics(
   safeToMiss: number;
   classesNeeded: number;
 } {
-  const safeThreshold = Math.min(Math.max(thresholdPercent, 50), 95) / 100;
+  const clampedPct = Math.min(Math.max(thresholdPercent, 1), 100);
+  const safeThreshold = clampedPct / 100;
   const cleanTotal = Math.max(0, Math.round(total));
   const cleanPresent = Math.min(Math.max(0, Math.round(present)), cleanTotal);
 
@@ -129,6 +188,15 @@ export function calculateAttendanceMetrics(
       status,
       safeToMiss: Math.max(0, rawMiss),
       classesNeeded: 0,
+    };
+  }
+
+  if (safeThreshold >= 1) {
+    return {
+      percentage,
+      status,
+      safeToMiss: 0,
+      classesNeeded: cleanPresent < cleanTotal ? Number.POSITIVE_INFINITY : 0,
     };
   }
 
@@ -372,7 +440,9 @@ export function computeProjectedSemesterTotal(
   startDateStr: string,
   endDateStr: string,
   extraClasses: ExtraClassSession[] = [],
-  baselineTotal = 0
+  baselineTotal = 0,
+  conductedCount?: number,
+  excusedCount = 0
 ): { totalPossible: number; remainingScheduled: number } {
   const stats = computeSubjectAttendance(
     subject,
@@ -385,11 +455,33 @@ export function computeProjectedSemesterTotal(
     { subjectId: subject.id, basePresent: 0, baseTotal: baselineTotal },
     extraClasses
   );
-  const totalPossible = Math.max(0, stats.scheduledBeforeCancel - stats.cancelledCount + Math.max(0, Math.round(baselineTotal)));
+  const cleanExcused = Math.max(0, Math.round(excusedCount));
+  const totalPossible = Math.max(
+    0,
+    stats.scheduledBeforeCancel -
+      stats.cancelledCount -
+      cleanExcused +
+      Math.max(0, Math.round(baselineTotal))
+  );
+  const actualConducted = conductedCount !== undefined ? conductedCount : stats.totalConducted;
+  const adjustedTotal = Math.max(totalPossible, Math.max(0, Math.round(actualConducted)));
   return {
-    totalPossible,
-    remainingScheduled: Math.max(0, totalPossible - stats.totalConducted),
+    totalPossible: adjustedTotal,
+    remainingScheduled: Math.max(0, adjustedTotal - Math.max(0, Math.round(actualConducted))),
   };
+}
+
+/**
+ * Returns true when a subject represents a standalone Lab / Workshop rather than a theory class.
+ * Uses attached schedule slots when available (all slots marked 'Lab'), otherwise falls back
+ * to the subject name containing "lab" or "workshop".
+ */
+export function isLabSubject(subject: Subject, slots: ScheduleSlot[]): boolean {
+  const subjectSlots = slots.filter((s) => s.subjectId === subject.id);
+  if (subjectSlots.length > 0) {
+    return subjectSlots.every((s) => s.sessionType === 'Lab');
+  }
+  return /\blab\b|\bworkshop\b/i.test(subject.name);
 }
 
 /**

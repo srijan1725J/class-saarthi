@@ -3,19 +3,15 @@ import {
   AnimatePresence,
   MotionConfig,
   motion,
-  useMotionValue,
-  useSpring,
 } from 'framer-motion';
 import {
+  GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
   type User,
 } from 'firebase/auth';
 import {
-  Ban,
-  Bell,
-  Calendar,
   CalendarDays,
   CheckCircle2,
   ClipboardCheck,
@@ -23,14 +19,15 @@ import {
   LayoutDashboard,
   Lightbulb,
   MessageSquareText,
-  Search,
-  Settings,
-  Timer,
+  Shield,
+  Undo2,
+  UserCircle2,
 } from 'lucide-react';
 import type {
   AdminRequest,
   AdminRequestCategory,
   AdminRequestStatus,
+  AdminUserRecord,
   Announcement,
   AnnouncementCategory,
   AnnouncementPriority,
@@ -51,8 +48,10 @@ import type {
   LinkedMassBunkTarget,
   NavTab,
   NitGradeCode,
+  PersonalTimeBlock,
   Poll,
   PollVote,
+  PomodoroMode,
   ResourceCategory,
   ScheduleSlot,
   StudyLogEntry,
@@ -61,24 +60,42 @@ import type {
   SubjectResource,
   TaskPriority,
   UserRole,
+  WorkspaceAllowlistEntry,
 } from './types/domain';
 import {
+  buildCalendarHolidayCancellations,
   buildDailyOccurrences,
   computeOverallAttendance,
   computeSubjectAttendance,
   formatDateISO,
 } from './utils/attendanceMath';
-import {
-  computeUpcomingDueAlerts,
-  formatTimerSeconds,
-} from './utils/studentTools';
+import { computeUpcomingDueAlerts } from './utils/studentTools';
 import {
   buildEntitiesFromParsedSchedule,
   type ParsedScheduleResult,
 } from './utils/scheduleParser';
 import { NITRR_SPRING_2027_EVENTS } from './data/academicCalendar2027';
-import { createSeedState } from './data/seedData';
-import { auth, googleProvider } from './firebase/client';
+import { createSeedState, DEFAULT_SLOTS, DEFAULT_SUBJECTS } from './data/seedData';
+import {
+  auth,
+  clearWorkspaceAccessToken,
+  googleBasicProvider,
+  googleWorkspaceProvider,
+  setWorkspaceAccessToken,
+  testConnection,
+} from './firebase/client';
+import {
+  WorkspaceAuthError,
+  createGoogleCalendarEvent,
+  createGoogleTask,
+  deleteGoogleCalendarEvent,
+  deleteGoogleTask,
+  fetchGoogleCalendarEvents,
+  fetchGoogleTasks,
+  toggleGoogleTask,
+  type GoogleCalendarEventItem,
+  type GoogleTaskItem,
+} from './utils/googleWorkspace';
 import {
   deleteAdminRequestDoc,
   deleteAnnouncementDoc,
@@ -88,66 +105,94 @@ import {
   deleteChecklistTaskDoc,
   deleteCrAllowlistDoc,
   deleteExtraClassDoc,
+  deletePersonalBlockDoc,
   deletePollDoc,
   deleteScheduleSlotDoc,
   deleteSubjectDoc,
   deleteSubjectResourceDoc,
+  deleteWorkspaceAllowlistDoc,
   emailToCrAllowId,
   ensureUserDocsOnSignIn,
+  fetchAllUsersForAdmin,
   fetchCalendarEvents,
   fetchChecklistTasks,
   fetchClassSnapshot,
   fetchCrAllowlist,
+  fetchPersonalBlocks,
   fetchSubjectResources,
   fetchVotesForPoll,
+  fetchWorkspaceAllowlist,
+  addDefaultLabsToCloud,
   initializeCloudDefaults,
+  restoreAttendanceMarksBatch,
   saveAdminRequestDoc,
   saveAnnouncementDoc,
   saveAttendanceMark,
+  saveAttendanceMarksBatch,
   saveCalendarEventDoc,
   saveCancellationDoc,
   saveChatMessageDoc,
+  saveChatRetentionDays,
   saveChecklistTaskDoc,
   saveClassConfig,
   saveCrAllowlistDoc,
   saveExtraClassDoc,
   saveLastReadAnnouncement,
+  savePersonalBlockDoc,
   savePollDoc,
   savePollVoteDoc,
   saveScheduleSlotDoc,
   saveSubjectBaseline,
   saveSubjectDoc,
   saveSubjectResourceDoc,
+  saveWorkspaceAllowlistDoc,
   subscribeAdminRequests,
   subscribeAnnouncements,
   subscribeCancellations,
   subscribeChatMessages,
+  subscribeClassConfig,
   subscribeExtraClasses,
+  subscribeOwnWorkspaceAccess,
   subscribePolls,
+  subscribeScheduleSlots,
+  subscribeSubjectResources,
+  subscribeSubjects,
   togglePinAnnouncementDoc,
   togglePinChatMessageDoc,
   togglePollClosedDoc,
   updateAdminRequestDoc,
   updateMemberRoleDoc,
   updateOwnOnboardingDoc,
-  updateOwnProfileDoc,
 } from './firebase/service';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OverviewView } from './components/OverviewView';
-import { StudySpaceView, type PomodoroMode } from './components/StudySpaceView';
 import type { StudySceneId } from './components/AmbientBackdrop';
-import { CalendarView } from './components/CalendarView';
 import { AttendanceView } from './components/AttendanceView';
 import { DocumentsView } from './components/DocumentsView';
 import { ScheduleView } from './components/ScheduleView';
 import { AnnouncementsView } from './components/AnnouncementsView';
 import { SettingsView } from './components/SettingsView';
+import { AdminView } from './components/AdminView';
 import { MassBunkModal } from './components/MassBunkModal';
 import { SubjectModal } from './components/SubjectModal';
 import { StudentOnboardingModal } from './components/StudentOnboardingModal';
 import { FeatureRequestModal } from './components/FeatureRequestModal';
-import { FloatingDock } from './components/FloatingDock';
+import { FocusHeader } from './components/FocusHeader';
+import { ThemePickerModal } from './components/ThemePickerModal';
 import { CommandPalette } from './components/CommandPalette';
+import { StudyAssistantDrawer } from './components/StudyAssistantDrawer';
+import { LoginScreen } from './components/LoginScreen';
+import {
+  applyFocusTheme,
+  hydrateFocusTheme,
+  type FocusThemeId,
+} from './utils/focusTheme';
+import {
+  isSoundEnabled,
+  playTap,
+  playUndo,
+  toggleSound,
+} from './utils/focusFeedback';
 
 const LOCAL_STORAGE_KEY = 'chemdesk_nitrr_state_v3';
 const POMODORO_KEY = 'chemdesk_pomodoro_v1';
@@ -156,6 +201,11 @@ const GRADES_KEY = 'chemdesk_grades_v1';
 const BOOKMARKS_KEY = 'chemdesk_doc_bookmarks_v1';
 const SCENE_KEY = 'chemdesk_scene_v1';
 const PARTICLES_KEY = 'chemdesk_particles_v1';
+const PERSONAL_BLOCKS_KEY = 'sarthi_personal_blocks';
+
+function scopedKey(baseKey: string, uid: string): string {
+  return `${baseKey}_${uid}`;
+}
 
 interface LocalState {
   config: ClassConfig;
@@ -224,7 +274,7 @@ function loadInitialLocalState(): LocalState {
           profileRollNo: parsed.profileRollNo ?? '25114001',
           profileBranch: parsed.profileBranch ?? 'Chemical Engineering',
           profileYear: parsed.profileYear ?? '1st Year',
-          previewRole: parsed.previewRole ?? 'admin',
+          previewRole: 'student',
         };
       }
     }
@@ -256,16 +306,19 @@ function loadInitialLocalState(): LocalState {
     profileRollNo: '25114001',
     profileBranch: 'Chemical Engineering',
     profileYear: '1st Year',
-    previewRole: 'admin',
+    previewRole: 'student',
   };
 }
 
-function loadPomodoroMeta(todayStr: string): {
+function loadPomodoroMeta(
+  todayStr: string,
+  storageKey = POMODORO_KEY
+): {
   completedSessions: number;
   customMinutes: Record<PomodoroMode, number>;
 } {
   try {
-    const raw = localStorage.getItem(POMODORO_KEY);
+    const raw = localStorage.getItem(storageKey);
     if (raw) {
       const parsed = JSON.parse(raw) as {
         date?: string;
@@ -310,27 +363,14 @@ function playGentleChime() {
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'overview', label: 'Home', icon: LayoutDashboard },
-  { id: 'study', label: 'Focus', icon: Timer },
-  { id: 'calendar', label: 'Planner', icon: Calendar },
+  { id: 'schedule', label: 'Schedule', icon: CalendarDays },
   { id: 'attendance', label: 'Attendance', icon: ClipboardCheck },
+  { id: 'announcements', label: 'Chat', icon: MessageSquareText },
   { id: 'documents', label: 'Notes', icon: FolderOpen },
-  { id: 'schedule', label: 'Timetable', icon: CalendarDays },
-  { id: 'announcements', label: 'Class Feed', icon: MessageSquareText },
-  { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'settings', label: 'Profile', icon: UserCircle2 },
 ];
 
-const NAV_TITLES: Record<NavTab, string> = {
-  overview: 'Home',
-  study: 'Focus Room',
-  calendar: 'Study Planner',
-  attendance: 'Attendance',
-  documents: 'Notes & Papers',
-  schedule: 'Timetable',
-  announcements: 'Class Feed',
-  settings: 'Settings',
-};
-
-function ChemDeskApp() {
+function ClassSarthiApp() {
   const initialLocal = useMemo(() => loadInitialLocalState(), []);
   const todayStr = useMemo(() => formatDateISO(new Date()), []);
   const initialPomo = useMemo(() => loadPomodoroMeta(todayStr), [todayStr]);
@@ -338,10 +378,20 @@ function ChemDeskApp() {
   // Auth & onboarding state
   const [authReady, setAuthReady] = useState(false);
   const [fbUser, setFbUser] = useState<User | null>(null);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [cloudRole, setCloudRole] = useState<UserRole>('student');
+  const [adminViewMode, setAdminViewMode] = useState<UserRole>('admin');
   const [cloudLoading, setCloudLoading] = useState(false);
   const [hasCloudData, setHasCloudData] = useState(false);
   const [onboardingCompleted, setOnboardingCompleted] = useState(true);
+  const loadedPersonalUidRef = useRef<string | null>(null);
+  // In-memory Google Workspace OAuth token & synced data (token never persisted in web storage)
+  const [workspaceToken, setWorkspaceToken] = useState<string | null>(null);
+  const [googleEvents, setGoogleEvents] = useState<GoogleCalendarEventItem[]>([]);
+  const [googleTasks, setGoogleTasks] = useState<GoogleTaskItem[]>([]);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [googleError, setGoogleError] = useState<string | null>(null);
 
   // Domain state
   const [config, setConfig] = useState<ClassConfig>(initialLocal.config);
@@ -374,6 +424,10 @@ function ChemDeskApp() {
   const [crAllowlist, setCrAllowlist] = useState<CrAllowlistEntry[]>(
     initialLocal.crAllowlist
   );
+  const [workspaceAllowlist, setWorkspaceAllowlist] = useState<WorkspaceAllowlistEntry[]>([]);
+  const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
+  const [ownWorkspaceAllowed, setOwnWorkspaceAllowed] = useState(false);
+  const [loadingAdminData, setLoadingAdminData] = useState(false);
   const [adminRequests, setAdminRequests] = useState<AdminRequest[]>(
     initialLocal.adminRequests
   );
@@ -402,7 +456,9 @@ function ChemDeskApp() {
   const [showParticles, setShowParticles] = useState<boolean>(() =>
     loadJsonStorage<boolean>(PARTICLES_KEY, true)
   );
-  const [zenMode, setZenMode] = useState(false);
+  const [personalBlocks, setPersonalBlocks] = useState<PersonalTimeBlock[]>(() =>
+    loadJsonStorage<PersonalTimeBlock[]>(PERSONAL_BLOCKS_KEY, [])
+  );
 
   // Persistent Pomodoro timer state lifted above tab views
   const [pomoMode, setPomoMode] = useState<PomodoroMode>('focus');
@@ -419,40 +475,35 @@ function ChemDeskApp() {
 
   // UI state
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [scheduleViewMode, setScheduleViewMode] = useState<'week' | 'month' | 'timeline'>('week');
   const [selectedDate, setSelectedDate] = useState<string>(() =>
     todayStr >= initialLocal.config.startDate && todayStr <= initialLocal.config.endDate
       ? todayStr
       : '2027-01-13'
   );
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [featureReqOpen, setFeatureReqOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [toast, setToast] = useState<string>('');
-
-  // Subtle global mouse-tracking ambient glow (GPU transform only)
-  const rawMouseX = useMotionValue(-300);
-  const rawMouseY = useMotionValue(-300);
-  const glowX = useSpring(rawMouseX, { stiffness: 70, damping: 24, mass: 0.5 });
-  const glowY = useSpring(rawMouseY, { stiffness: 70, damping: 24, mass: 0.5 });
+  const [themePickerOpen, setThemePickerOpen] = useState(false);
+  const [focusThemeId, setFocusThemeId] = useState<FocusThemeId>(() => hydrateFocusTheme());
+  const [soundOn, setSoundOn] = useState<boolean>(() => isSoundEnabled());
+  const [toast, setToast] = useState<{
+    id: number;
+    message: string;
+    onUndo?: () => Promise<void> | void;
+  } | null>(null);
 
   useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      rawMouseX.set(e.clientX - 240);
-      rawMouseY.set(e.clientY - 240);
-    };
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCmdOpen((v) => !v);
       }
     };
-    window.addEventListener('mousemove', onMove, { passive: true });
     window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [rawMouseX, rawMouseY]);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // Always start at the top when switching spaces (important on mobile)
   useEffect(() => {
@@ -484,24 +535,76 @@ function ChemDeskApp() {
   };
 
   const isAuthenticated = Boolean(fbUser);
-  const currentRole: UserRole = isAuthenticated ? cloudRole : previewRole;
-  const currentUserId = fbUser?.uid ?? `preview-${previewRole}`;
+  const actualRole: UserRole = isAuthenticated ? cloudRole : 'student';
+  const isRealAdmin = actualRole === 'admin';
+  const currentRole: UserRole = isRealAdmin ? adminViewMode : actualRole;
+  const currentUserId = fbUser?.uid ?? 'preview-student';
   const canManageClassWide = currentRole === 'admin' || currentRole === 'cr';
+  const isWorkspaceApproved =
+    isAuthenticated && Boolean(fbUser?.emailVerified) && ownWorkspaceAllowed;
   const showStudentOnboarding =
-    isAuthenticated && currentRole === 'student' && !onboardingCompleted;
+    isAuthenticated && actualRole === 'student' && !onboardingCompleted;
+  const dockNavItems = useMemo(
+    () =>
+      canManageClassWide
+        ? [
+            ...NAV_ITEMS,
+            {
+              id: 'admin' as NavTab,
+              label: currentRole === 'admin' ? 'Admin' : 'CR Console',
+              icon: Shield,
+            },
+          ]
+        : NAV_ITEMS,
+    [canManageClassWide, currentRole]
+  );
+
+  useEffect(() => {
+    if (!isRealAdmin && adminViewMode !== 'admin') {
+      setAdminViewMode('admin');
+    }
+  }, [isRealAdmin, adminViewMode]);
+
+  useEffect(() => {
+    if (activeTab === 'admin' && !canManageClassWide) {
+      setActiveTab('overview');
+    } else if (activeTab === 'calendar') {
+      setScheduleViewMode('month');
+      setActiveTab('schedule');
+    }
+  }, [activeTab, canManageClassWide]);
+
+  const handleNavigate = useCallback((tab: NavTab) => {
+    if (tab === 'calendar') {
+      setScheduleViewMode('month');
+      setActiveTab('schedule');
+      return;
+    }
+    setActiveTab(tab);
+  }, []);
+
+  useEffect(() => {
+    if (isAuthenticated) return;
+    try {
+      localStorage.setItem(PERSONAL_BLOCKS_KEY, JSON.stringify(personalBlocks));
+    } catch {
+      // ignore storage errors
+    }
+  }, [isAuthenticated, personalBlocks]);
 
   const calendarEvents = useMemo(
     () => [...NITRR_SPRING_2027_EVENTS, ...customEvents],
     [customEvents]
   );
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
+  const showToast = useCallback((message: string, onUndo?: () => Promise<void> | void) => {
+    setToast({ id: Date.now(), message, onUndo });
   }, []);
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(''), 3200);
+    const delay = toast.onUndo ? 5500 : 3200;
+    const t = window.setTimeout(() => setToast(null), delay);
     return () => window.clearTimeout(t);
   }, [toast]);
 
@@ -536,11 +639,12 @@ function ChemDeskApp() {
     return () => window.clearInterval(id);
   }, [pomoRunning, pomoMode, pomoSound, todayStr, showToast]);
 
-  // Persist Pomodoro daily metadata
+  // Persist Pomodoro daily metadata scoped to signed-in user
   useEffect(() => {
+    if (!fbUser || loadedPersonalUidRef.current !== fbUser.uid) return;
     try {
       localStorage.setItem(
-        POMODORO_KEY,
+        scopedKey(POMODORO_KEY, fbUser.uid),
         JSON.stringify({
           date: todayStr,
           completedSessions: pomoCompleted,
@@ -550,59 +654,58 @@ function ChemDeskApp() {
     } catch {
       // Ignore storage quota issues
     }
-  }, [todayStr, pomoCompleted, pomoCustomMinutes]);
+  }, [fbUser, todayStr, pomoCompleted, pomoCustomMinutes]);
 
-  // Persist personal study tools (study logs, SGPA grades, doc bookmarks)
+  // Persist personal study tools scoped per Google user (study logs, SGPA grades, doc bookmarks, preferences)
   useEffect(() => {
+    if (!fbUser || loadedPersonalUidRef.current !== fbUser.uid) return;
     try {
-      localStorage.setItem(STUDY_LOGS_KEY, JSON.stringify(studyLogs));
+      localStorage.setItem(scopedKey(STUDY_LOGS_KEY, fbUser.uid), JSON.stringify(studyLogs));
     } catch {
       // Ignore quota
     }
-  }, [studyLogs]);
+  }, [fbUser, studyLogs]);
 
   useEffect(() => {
+    if (!fbUser || loadedPersonalUidRef.current !== fbUser.uid) return;
     try {
-      localStorage.setItem(GRADES_KEY, JSON.stringify(grades));
+      localStorage.setItem(scopedKey(GRADES_KEY, fbUser.uid), JSON.stringify(grades));
     } catch {
       // Ignore quota
     }
-  }, [grades]);
+  }, [fbUser, grades]);
 
   useEffect(() => {
+    if (!fbUser || loadedPersonalUidRef.current !== fbUser.uid) return;
     try {
-      localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(bookmarkedDocIds));
+      localStorage.setItem(scopedKey(BOOKMARKS_KEY, fbUser.uid), JSON.stringify(bookmarkedDocIds));
     } catch {
       // Ignore quota
     }
-  }, [bookmarkedDocIds]);
+  }, [fbUser, bookmarkedDocIds]);
 
   useEffect(() => {
+    if (!fbUser || loadedPersonalUidRef.current !== fbUser.uid) return;
     try {
-      localStorage.setItem(SCENE_KEY, JSON.stringify(sceneId));
+      localStorage.setItem(scopedKey(SCENE_KEY, fbUser.uid), JSON.stringify(sceneId));
     } catch {
       // Ignore quota
     }
-  }, [sceneId]);
+  }, [fbUser, sceneId]);
 
   useEffect(() => {
+    if (!fbUser || loadedPersonalUidRef.current !== fbUser.uid) return;
     try {
-      localStorage.setItem(PARTICLES_KEY, JSON.stringify(showParticles));
+      localStorage.setItem(scopedKey(PARTICLES_KEY, fbUser.uid), JSON.stringify(showParticles));
     } catch {
       // Ignore quota
     }
-  }, [showParticles]);
+  }, [fbUser, showParticles]);
 
-  // Auto-exit Zen mode when navigating away from Study Space
-  useEffect(() => {
-    if (activeTab !== 'study' && zenMode) {
-      setZenMode(false);
-    }
-  }, [activeTab, zenMode]);
-
-  // Persist local preview state whenever not authenticated
+  // Skip overwriting unauthenticated preview cache
   useEffect(() => {
     if (!authReady || isAuthenticated) return;
+    if (!fbUser) return;
     try {
       const payload: LocalState = {
         config,
@@ -637,6 +740,7 @@ function ChemDeskApp() {
   }, [
     authReady,
     isAuthenticated,
+    fbUser,
     config,
     subjects,
     slots,
@@ -669,12 +773,52 @@ function ChemDeskApp() {
       setFbUser(user);
       setAuthReady(true);
       if (!user) {
+        loadedPersonalUidRef.current = null;
+        clearWorkspaceAccessToken();
+        setWorkspaceToken(null);
+        setGoogleEvents([]);
+        setGoogleTasks([]);
+        setGoogleError(null);
         setCloudLoading(false);
         setHasCloudData(false);
         setOnboardingCompleted(true);
+        setRecords([]);
+        setBaselines({});
+        setTasks([]);
+        setPersonalBlocks([]);
+        setCustomEvents([]);
+        setStudyLogs([]);
+        setGrades({});
+        setBookmarkedDocIds([]);
+        setProfileName('');
+        setProfileRollNo('');
+        setProfileBranch('');
+        setProfileYear('');
+        setWorkspaceAllowlist([]);
+        setAdminUsers([]);
+        setOwnWorkspaceAllowed(false);
+        setCloudRole('student');
+        setPomoRunning(false);
+        setPomoCompleted(0);
         return;
       }
+
+      // Load this specific student's isolated personal local data
+      const uid = user.uid;
+      const userPomo = loadPomodoroMeta(todayStr, scopedKey(POMODORO_KEY, uid));
+      setStudyLogs(loadJsonStorage<StudyLogEntry[]>(scopedKey(STUDY_LOGS_KEY, uid), []));
+      setGrades(loadJsonStorage<GradeSelectionMap>(scopedKey(GRADES_KEY, uid), {}));
+      setBookmarkedDocIds(loadJsonStorage<string[]>(scopedKey(BOOKMARKS_KEY, uid), []));
+      setSceneId(loadJsonStorage<StudySceneId>(scopedKey(SCENE_KEY, uid), 'twilight'));
+      setShowParticles(loadJsonStorage<boolean>(scopedKey(PARTICLES_KEY, uid), true));
+      setPomoCustomMinutes(userPomo.customMinutes);
+      setPomoCompleted(userPomo.completedSessions);
+      setPomoSecondsLeft(userPomo.customMinutes.focus * 60);
+      setPomoRunning(false);
+      loadedPersonalUidRef.current = uid;
+
       setCloudLoading(true);
+      void testConnection();
       try {
         const info = await ensureUserDocsOnSignIn(user);
         setCloudRole(info.role);
@@ -684,11 +828,12 @@ function ChemDeskApp() {
         setProfileYear(info.year);
         setOnboardingCompleted(info.onboardingCompleted);
 
-        const [snap, cloudEvents, cloudTasks, cloudRes] = await Promise.all([
+        const [snap, cloudEvents, cloudTasks, cloudRes, cloudPersonalBlocks] = await Promise.all([
           fetchClassSnapshot(user.uid),
           fetchCalendarEvents(user.uid),
           fetchChecklistTasks(user.uid),
           fetchSubjectResources(),
+          fetchPersonalBlocks(user.uid),
         ]);
 
         if (snap.config) {
@@ -706,12 +851,22 @@ function ChemDeskApp() {
         setCustomEvents(cloudEvents);
         setTasks(cloudTasks);
         setResources(cloudRes);
+        setPersonalBlocks(cloudPersonalBlocks);
 
         if (info.role === 'admin') {
-          const allow = await fetchCrAllowlist();
+          const [allow, wsAllow, allUsers] = await Promise.all([
+            fetchCrAllowlist(),
+            fetchWorkspaceAllowlist(),
+            fetchAllUsersForAdmin(),
+          ]);
           setCrAllowlist(allow);
+          setWorkspaceAllowlist(wsAllow);
+          setAdminUsers(allUsers);
         } else {
           setCrAllowlist([]);
+          setWorkspaceAllowlist([]);
+          setAdminUsers([]);
+          setOwnWorkspaceAllowed(false);
         }
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Unable to sync with cloud database.');
@@ -720,7 +875,7 @@ function ChemDeskApp() {
       }
     });
     return unsub;
-  }, [showToast]);
+  }, [showToast, todayStr]);
 
   // Real-time Firestore subscriptions (strictly gated on authReady && authenticated)
   useEffect(() => {
@@ -761,6 +916,27 @@ function ChemDeskApp() {
       fbUser.uid,
       setAdminRequests
     );
+    const unsubConfig = subscribeClassConfig((cfg) => {
+      if (cfg) {
+        setConfig(cfg);
+        setHasCloudData(true);
+      }
+    });
+    const unsubSubjects = subscribeSubjects(setSubjects);
+    const unsubSlots = subscribeScheduleSlots(setSlots);
+    const unsubResources = subscribeSubjectResources(setResources);
+    const unsubWorkspaceAccess = !fbUser.email
+      ? () => {}
+      : subscribeOwnWorkspaceAccess(fbUser.email, (allowed) => {
+          setOwnWorkspaceAllowed(allowed);
+          if (!allowed) {
+            clearWorkspaceAccessToken();
+            setWorkspaceToken(null);
+            setGoogleEvents([]);
+            setGoogleTasks([]);
+            setGoogleError(null);
+          }
+        });
 
     return () => {
       unsubAnn();
@@ -769,6 +945,11 @@ function ChemDeskApp() {
       unsubExtras();
       unsubPolls();
       unsubReqs();
+      unsubConfig();
+      unsubSubjects();
+      unsubSlots();
+      unsubResources();
+      unsubWorkspaceAccess();
     };
   }, [authReady, fbUser, cloudRole, browserNotifEnabled]);
 
@@ -786,15 +967,34 @@ function ChemDeskApp() {
     return baseEnd < config.endDate ? baseEnd : config.endDate;
   }, [todayStr, latestRecordDate, config.endDate]);
 
+  const effectiveCancellations = useMemo(
+    () => [
+      ...cancellations,
+      ...buildCalendarHolidayCancellations(calendarEvents, cancellations),
+    ],
+    [cancellations, calendarEvents]
+  );
+
+  const effectiveSlots = useMemo(
+    () =>
+      slots
+        .filter((s) => !s.id.endsWith('-g2'))
+        .map((s) => {
+          const cleanedRoom = s.room.replace(/\s*\(G[12]\)\s*$/i, '').trim();
+          return cleanedRoom === s.room ? s : { ...s, room: cleanedRoom };
+        }),
+    [slots]
+  );
+
   const subjectRows = useMemo(
     () =>
       subjects.map((subject) => ({
         subject,
         stats: computeSubjectAttendance(
           subject,
-          slots,
+          effectiveSlots,
           records,
-          cancellations,
+          effectiveCancellations,
           config.startDate,
           calcEndDate,
           config.thresholdPercent,
@@ -804,9 +1004,9 @@ function ChemDeskApp() {
       })),
     [
       subjects,
-      slots,
+      effectiveSlots,
       records,
-      cancellations,
+      effectiveCancellations,
       extraClasses,
       config.startDate,
       calcEndDate,
@@ -829,12 +1029,25 @@ function ChemDeskApp() {
       buildDailyOccurrences(
         selectedDate,
         subjects,
-        slots,
-        cancellations,
+        effectiveSlots,
+        effectiveCancellations,
         records,
         extraClasses
       ),
-    [selectedDate, subjects, slots, cancellations, records, extraClasses]
+    [selectedDate, subjects, effectiveSlots, effectiveCancellations, records, extraClasses]
+  );
+
+  const todayOccurrences = useMemo(
+    () =>
+      buildDailyOccurrences(
+        todayStr,
+        subjects,
+        effectiveSlots,
+        effectiveCancellations,
+        records,
+        extraClasses
+      ),
+    [todayStr, subjects, effectiveSlots, effectiveCancellations, records, extraClasses]
   );
 
   const dueAlerts = useMemo(
@@ -880,42 +1093,190 @@ function ChemDeskApp() {
     }
   }
 
+  // ---------- Google Calendar & Tasks Live Sync ----------
+  const handleWorkspaceAuthFailure = useCallback((err: unknown) => {
+    if (err instanceof WorkspaceAuthError) {
+      clearWorkspaceAccessToken();
+      setWorkspaceToken(null);
+      setGoogleError('Google session expired. Tap Reconnect to sync Calendar & Tasks.');
+      return true;
+    }
+    return false;
+  }, []);
+
+  const refreshGoogleWorkspace = useCallback(
+    async (explicitToken?: string | null) => {
+      const token = explicitToken ?? workspaceToken;
+      if (!token) return;
+      setGoogleLoading(true);
+      setGoogleError(null);
+      try {
+        const now = new Date();
+        const timeMin = new Date(now.getFullYear(), now.getMonth() - 2, 1).toISOString();
+        const timeMax = new Date(now.getFullYear(), now.getMonth() + 6, 1).toISOString();
+        const [evItems, taskItems] = await Promise.all([
+          fetchGoogleCalendarEvents(token, timeMin, timeMax),
+          fetchGoogleTasks(token),
+        ]);
+        setGoogleEvents(evItems);
+        setGoogleTasks(taskItems);
+      } catch (err) {
+        if (!handleWorkspaceAuthFailure(err)) {
+          setGoogleError(
+            err instanceof Error ? err.message : 'Could not load Google Calendar & Tasks.'
+          );
+        }
+      } finally {
+        setGoogleLoading(false);
+      }
+    },
+    [workspaceToken, handleWorkspaceAuthFailure]
+  );
+
+  async function handleAddGoogleEvent(payload: {
+    summary: string;
+    startDate: string;
+    endDate: string;
+    description?: string;
+  }) {
+    if (!workspaceToken) return;
+    try {
+      const created = await createGoogleCalendarEvent(workspaceToken, payload);
+      setGoogleEvents((prev) => [...prev, created]);
+      showToast('Added to Google Calendar.');
+    } catch (err) {
+      if (!handleWorkspaceAuthFailure(err)) {
+        showToast(err instanceof Error ? err.message : 'Could not add Google Calendar event.');
+      }
+    }
+  }
+
+  async function handleDeleteGoogleEvent(eventId: string) {
+    if (!workspaceToken) return;
+    try {
+      await deleteGoogleCalendarEvent(workspaceToken, eventId);
+      setGoogleEvents((prev) => prev.filter((e) => e.id !== eventId));
+      showToast('Deleted from Google Calendar.');
+    } catch (err) {
+      if (!handleWorkspaceAuthFailure(err)) {
+        showToast(err instanceof Error ? err.message : 'Could not delete Google Calendar event.');
+      }
+    }
+  }
+
+  async function handleAddGoogleTask(payload: { title: string; dueDate?: string }) {
+    if (!workspaceToken) return;
+    try {
+      const created = await createGoogleTask(workspaceToken, payload);
+      setGoogleTasks((prev) => [created, ...prev]);
+      showToast('Added to Google Tasks.');
+    } catch (err) {
+      if (!handleWorkspaceAuthFailure(err)) {
+        showToast(err instanceof Error ? err.message : 'Could not add Google Task.');
+      }
+    }
+  }
+
+  async function handleToggleGoogleTask(taskId: string, completed: boolean) {
+    if (!workspaceToken) return;
+    setGoogleTasks((prev) =>
+      prev.map((t) => (t.id === taskId ? { ...t, completed } : t))
+    );
+    try {
+      await toggleGoogleTask(workspaceToken, taskId, completed);
+    } catch (err) {
+      setGoogleTasks((prev) =>
+        prev.map((t) => (t.id === taskId ? { ...t, completed: !completed } : t))
+      );
+      if (!handleWorkspaceAuthFailure(err)) {
+        showToast(err instanceof Error ? err.message : 'Could not update Google Task.');
+      }
+    }
+  }
+
+  async function handleDeleteGoogleTask(taskId: string) {
+    if (!workspaceToken) return;
+    try {
+      await deleteGoogleTask(workspaceToken, taskId);
+      setGoogleTasks((prev) => prev.filter((t) => t.id !== taskId));
+      showToast('Deleted from Google Tasks.');
+    } catch (err) {
+      if (!handleWorkspaceAuthFailure(err)) {
+        showToast(err instanceof Error ? err.message : 'Could not delete Google Task.');
+      }
+    }
+  }
+
   // ---------- Auth & Onboarding Handlers ----------
   async function handleSignIn() {
+    setAuthSubmitting(true);
+    setAuthError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      await signInWithPopup(auth, googleBasicProvider);
       showToast('Signed in with Google.');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Sign-in cancelled.');
+      const code = (err as { code?: string })?.code ?? '';
+      let message = 'Unable to sign in with Google. Please try again.';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        message = 'Sign-in window closed before completing login.';
+      } else if (code === 'auth/popup-blocked') {
+        message = 'Pop-up was blocked by your browser. Allow pop-ups and try again.';
+      } else if (err instanceof Error && err.message) {
+        message = err.message;
+      }
+      setAuthError(message);
+      showToast(message);
+    } finally {
+      setAuthSubmitting(false);
+    }
+  }
+
+  async function handleConnectWorkspace() {
+    if (!isWorkspaceApproved) return;
+    setGoogleLoading(true);
+    setGoogleError(null);
+    try {
+      googleWorkspaceProvider.setCustomParameters({
+        prompt: 'select_account',
+        ...(fbUser?.email ? { login_hint: fbUser.email } : {}),
+      });
+      const result = await signInWithPopup(auth, googleWorkspaceProvider);
+      const cred = GoogleAuthProvider.credentialFromResult(result);
+      const accessToken = cred?.accessToken ?? null;
+      setWorkspaceAccessToken(accessToken);
+      setWorkspaceToken(accessToken);
+      if (accessToken) {
+        await refreshGoogleWorkspace(accessToken);
+        showToast('Connected Google Calendar & Tasks.');
+      } else {
+        setGoogleError('No Google Calendar/Tasks permission returned. Try connecting again.');
+      }
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? '';
+      const message =
+        code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request'
+          ? 'Connection window closed before completing authorization.'
+          : err instanceof Error && err.message
+          ? err.message
+          : 'Could not connect Google Calendar & Tasks.';
+      setGoogleError(message);
+      showToast(message);
+    } finally {
+      setGoogleLoading(false);
     }
   }
 
   async function handleSignOut() {
+    loadedPersonalUidRef.current = null;
+    clearWorkspaceAccessToken();
+    setWorkspaceToken(null);
+    setGoogleEvents([]);
+    setGoogleTasks([]);
+    setGoogleError(null);
+    setAuthError(null);
+    setActiveTab('overview');
     await signOut(auth);
-    const restored = loadInitialLocalState();
-    setConfig(restored.config);
-    setSubjects(restored.subjects);
-    setSlots(restored.slots);
-    setExtraClasses(restored.extraClasses);
-    setCancellations(restored.cancellations);
-    setRecords(restored.records);
-    setBaselines(restored.baselines);
-    setAnnouncements(restored.announcements);
-    setChatMessages(restored.chatMessages);
-    setMembers(restored.members);
-    setPolls(restored.polls);
-    setPollVotes(restored.pollVotes);
-    setCustomEvents(restored.calendarEvents.filter((e) => e.source !== 'official-pdf'));
-    setTasks(restored.tasks);
-    setResources(restored.resources);
-    setCrAllowlist(restored.crAllowlist);
-    setAdminRequests(restored.adminRequests);
-    setProfileName(restored.profileName);
-    setProfileRollNo(restored.profileRollNo);
-    setProfileBranch(restored.profileBranch);
-    setProfileYear(restored.profileYear);
-    setOnboardingCompleted(true);
-    showToast('Signed out — returned to Local Preview Mode.');
+    showToast('Signed out.');
   }
 
   async function handleCompleteOnboarding(payload: {
@@ -938,10 +1299,47 @@ function ChemDeskApp() {
         payload.year
       );
     }
-    showToast('Welcome to ChemDesk!');
+    showToast('Welcome to Class Sarthi!');
   }
 
   // ---------- Domain Handlers ----------
+  async function restoreAttendanceSnapshots(
+    snapshots: Array<{
+      date: string;
+      slotId: string;
+      subjectId: string;
+      status: AttendanceStatus | null;
+    }>
+  ) {
+    if (snapshots.length === 0) return;
+    playUndo();
+    const nowMs = Date.now();
+    setRecords((prev) => {
+      const map = new Map(prev.map((r) => [r.id, r]));
+      for (const snap of snapshots) {
+        const id = `${snap.date}_${snap.slotId}`;
+        if (snap.status === null) {
+          map.delete(id);
+        } else {
+          map.set(id, {
+            id,
+            userId: currentUserId,
+            date: snap.date,
+            slotId: snap.slotId,
+            subjectId: snap.subjectId,
+            status: snap.status,
+            updatedAtMs: nowMs,
+          });
+        }
+      }
+      return Array.from(map.values());
+    });
+    if (fbUser) {
+      await restoreAttendanceMarksBatch(fbUser.uid, snapshots);
+    }
+    showToast('Restored previous attendance.');
+  }
+
   async function handleMarkAttendance(
     date: string,
     slotId: string,
@@ -949,6 +1347,7 @@ function ChemDeskApp() {
     status: AttendanceStatus | null
   ) {
     const id = `${date}_${slotId}`;
+    const prevRec = records.find((r) => r.id === id) ?? null;
     setRecords((prev) => {
       const rest = prev.filter((r) => r.id !== id);
       if (status === null) return rest;
@@ -959,6 +1358,19 @@ function ChemDeskApp() {
     });
     if (fbUser) {
       await saveAttendanceMark(fbUser.uid, date, slotId, subjectId, status);
+    }
+    if (status === null && prevRec) {
+      showToast('Attendance mark cleared.', () =>
+        restoreAttendanceSnapshots([
+          {
+            date,
+            slotId,
+            subjectId: prevRec.subjectId,
+            status: prevRec.status,
+          },
+        ])
+      );
+      return;
     }
     showToast(
       status === 'present'
@@ -971,6 +1383,52 @@ function ChemDeskApp() {
     );
   }
 
+  async function handleMarkAttendanceBatch(
+    items: Array<{
+      date: string;
+      slotId: string;
+      subjectId: string;
+      status: AttendanceStatus;
+    }>,
+    toastLabel?: string
+  ) {
+    if (items.length === 0) return;
+    const prevSnapshots = items.map((item) => {
+      const id = `${item.date}_${item.slotId}`;
+      const prev = records.find((r) => r.id === id);
+      return {
+        date: item.date,
+        slotId: item.slotId,
+        subjectId: prev?.subjectId ?? item.subjectId,
+        status: prev?.status ?? null,
+      };
+    });
+    const nowMs = Date.now();
+    setRecords((prev) => {
+      const map = new Map(prev.map((r) => [r.id, r]));
+      for (const item of items) {
+        const id = `${item.date}_${item.slotId}`;
+        map.set(id, {
+          id,
+          userId: currentUserId,
+          date: item.date,
+          slotId: item.slotId,
+          subjectId: item.subjectId,
+          status: item.status,
+          updatedAtMs: nowMs,
+        });
+      }
+      return Array.from(map.values());
+    });
+    if (fbUser) {
+      await saveAttendanceMarksBatch(fbUser.uid, items);
+    }
+    showToast(
+      toastLabel || `Marked ${items.length} class${items.length === 1 ? '' : 'es'} present.`,
+      () => restoreAttendanceSnapshots(prevSnapshots)
+    );
+  }
+
   async function handleLogCancellation(payload: {
     date: string;
     scope: CancellationScope;
@@ -979,6 +1437,10 @@ function ChemDeskApp() {
     reason: CancellationReason;
     note: string;
   }) {
+    if (!canManageClassWide) {
+      showToast('Only CR or Admin can log mass bunks or cancellations.');
+      return;
+    }
     const id = `cancel-${Date.now().toString(36)}`;
     const event: CancellationEvent = {
       id,
@@ -1001,6 +1463,10 @@ function ChemDeskApp() {
   }
 
   async function handleRestoreCancellation(cancelId: string) {
+    if (!canManageClassWide) {
+      showToast('Only CR or Admin can restore cancelled classes.');
+      return;
+    }
     if (fbUser) {
       await deleteCancellationDoc(cancelId);
     } else {
@@ -1020,7 +1486,7 @@ function ChemDeskApp() {
         next[idx] = subject;
         return next;
       }
-      return [...prev, subject].sort((a, b) => a.code.localeCompare(b.code));
+      return [...prev, subject].sort((a, b) => a.name.localeCompare(b.name));
     });
     showToast(`Saved ${subject.name}.`);
   }
@@ -1056,6 +1522,17 @@ function ChemDeskApp() {
     }
     setSlots((prev) => [...prev, slot]);
     showToast('Added class slot to timetable.');
+  }
+
+  async function handleUpdateSlot(slot: ScheduleSlot) {
+    if (fbUser) {
+      await saveScheduleSlotDoc(fbUser.uid, slot);
+    }
+    setSlots((prev) =>
+      prev.some((s) => s.id === slot.id)
+        ? prev.map((s) => (s.id === slot.id ? slot : s))
+        : [...prev, slot]
+    );
   }
 
   async function handleDeleteSlot(slotId: string) {
@@ -1117,7 +1594,7 @@ function ChemDeskApp() {
       for (const sl of newSlots) await saveScheduleSlotDoc(fbUser.uid, sl);
     }
     setSubjects((prev) =>
-      [...prev, ...newSubjects].sort((a, b) => a.code.localeCompare(b.code))
+      [...prev, ...newSubjects].sort((a, b) => a.name.localeCompare(b.name))
     );
     setSlots((prev) => (replaceExisting ? newSlots : [...prev, ...newSlots]));
     showToast(`Imported ${newSlots.length} classes from CSV.`);
@@ -1230,6 +1707,22 @@ function ChemDeskApp() {
     } else {
       setChatMessages((prev) => prev.filter((m) => m.id !== id));
     }
+  }
+
+  async function handleUpdateChatRetention(days: number) {
+    if (!isRealAdmin) {
+      showToast('Only Admin can change chat message retention.');
+      return;
+    }
+    setConfig((prev) => ({ ...prev, chatRetentionDays: days }));
+    if (fbUser) {
+      await saveChatRetentionDays(fbUser.uid, days);
+    }
+    showToast(
+      days <= 0
+        ? 'Chat messages will be kept forever.'
+        : `Chat messages will disappear after ${days} day${days === 1 ? '' : 's'}.`
+    );
   }
 
   // ---------- Polls ----------
@@ -1381,6 +1874,14 @@ function ChemDeskApp() {
     showToast('Added deadline to calendar.');
   }
 
+  async function handleUpdateCalendarEvent(ev: CalendarEvent) {
+    setCustomEvents((prev) => prev.map((e) => (e.id === ev.id ? ev : e)));
+    if (fbUser) {
+      await saveCalendarEventDoc(fbUser.uid, ev);
+    }
+    showToast('Updated calendar event.');
+  }
+
   async function handleDeleteCalendarEvent(ev: CalendarEvent) {
     setCustomEvents((prev) => prev.filter((e) => e.id !== ev.id));
     if (fbUser) {
@@ -1394,6 +1895,8 @@ function ChemDeskApp() {
     title: string;
     subjectId: string;
     dueDate: string;
+    scheduledTime?: string;
+    endTime?: string;
     priority: TaskPriority;
   }) {
     const id = `task-${Date.now().toString(36)}`;
@@ -1409,6 +1912,39 @@ function ChemDeskApp() {
     }
   }
 
+  // ---------- Personal Time Blocks (Schedule) ----------
+  async function handleAddPersonalBlock(
+    blockInput: Omit<PersonalTimeBlock, 'id' | 'userId' | 'createdAtMs'>
+  ) {
+    const id = `pblk-${Date.now().toString(36)}`;
+    const block: PersonalTimeBlock = {
+      ...blockInput,
+      id,
+      userId: currentUserId,
+      createdAtMs: Date.now(),
+    };
+    setPersonalBlocks((prev) => [...prev, block]);
+    if (fbUser) {
+      await savePersonalBlockDoc(fbUser.uid, block, false);
+    }
+    showToast('Added personal block to your schedule.');
+  }
+
+  async function handleUpdatePersonalBlock(block: PersonalTimeBlock) {
+    setPersonalBlocks((prev) => prev.map((b) => (b.id === block.id ? block : b)));
+    if (fbUser) {
+      await savePersonalBlockDoc(fbUser.uid, block, true);
+    }
+  }
+
+  async function handleDeletePersonalBlock(blockId: string) {
+    setPersonalBlocks((prev) => prev.filter((b) => b.id !== blockId));
+    if (fbUser) {
+      await deletePersonalBlockDoc(fbUser.uid, blockId);
+    }
+    showToast('Removed personal block.');
+  }
+
   async function handleToggleTask(task: ChecklistTask) {
     const updated: ChecklistTask = { ...task, completed: !task.completed };
     setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
@@ -1422,17 +1958,6 @@ function ChemDeskApp() {
     if (fbUser) {
       await deleteChecklistTaskDoc(fbUser.uid, taskId);
     }
-  }
-
-  async function handleClearCompletedTasks() {
-    const doneIds = tasks.filter((t) => t.completed).map((t) => t.id);
-    setTasks((prev) => prev.filter((t) => !t.completed));
-    if (fbUser) {
-      for (const id of doneIds) {
-        await deleteChecklistTaskDoc(fbUser.uid, id);
-      }
-    }
-    showToast('Cleared completed checklist items.');
   }
 
   // ---------- Subject Document Space (CR & Admin Uploads) ----------
@@ -1519,6 +2044,59 @@ function ChemDeskApp() {
     showToast('Removed CR email authorization.');
   }
 
+  async function handleRefreshAdminData() {
+    if (!fbUser || !canManageClassWide) return;
+    setLoadingAdminData(true);
+    try {
+      const [snap, cloudEvents] = await Promise.all([
+        fetchClassSnapshot(fbUser.uid),
+        fetchCalendarEvents(fbUser.uid),
+      ]);
+      if (snap.config) {
+        setConfig(snap.config);
+        setHasCloudData(true);
+      } else {
+        setHasCloudData(false);
+      }
+      setSubjects(snap.subjects);
+      setSlots(snap.slots);
+      setMembers(snap.members);
+      setCustomEvents(cloudEvents);
+
+      if (isRealAdmin) {
+        const [allow, wsAllow, allUsers] = await Promise.all([
+          fetchCrAllowlist(),
+          fetchWorkspaceAllowlist(),
+          fetchAllUsersForAdmin(),
+        ]);
+        setCrAllowlist(allow);
+        setWorkspaceAllowlist(wsAllow);
+        setAdminUsers(allUsers);
+        showToast('Admin and class data refreshed.');
+      } else {
+        showToast('Class data refreshed.');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not refresh class data.');
+    } finally {
+      setLoadingAdminData(false);
+    }
+  }
+
+  async function handleApproveWorkspaceEmail(email: string, label: string) {
+    if (!fbUser || !isRealAdmin) return;
+    const saved = await saveWorkspaceAllowlistDoc(fbUser.uid, email, label);
+    setWorkspaceAllowlist((prev) => [saved, ...prev.filter((e) => e.id !== saved.id)]);
+    showToast(`Approved ${email} for Google Calendar & Tasks.`);
+  }
+
+  async function handleRemoveWorkspaceEmail(allowId: string) {
+    if (!fbUser || !isRealAdmin) return;
+    setWorkspaceAllowlist((prev) => prev.filter((e) => e.id !== allowId));
+    await deleteWorkspaceAllowlistDoc(allowId);
+    showToast('Revoked Google Calendar & Tasks access.');
+  }
+
   async function handleCreateAdminRequest(payload: {
     category: AdminRequestCategory;
     subject: string;
@@ -1530,7 +2108,7 @@ function ChemDeskApp() {
       authorId: currentUserId,
       authorEmail: fbUser?.email?.toLowerCase() ?? 'student@nitrr.ac.in',
       authorName: profileName,
-      authorRole: currentRole,
+      authorRole: actualRole,
       branch: profileBranch,
       year: profileYear,
       category: payload.category,
@@ -1601,11 +2179,18 @@ function ChemDeskApp() {
     );
   }
 
-  async function handleUpdateProfile(displayName: string, rollNo: string) {
+  async function handleUpdateProfile(
+    displayName: string,
+    rollNo: string,
+    branch: string,
+    year: string
+  ) {
     setProfileName(displayName);
     setProfileRollNo(rollNo);
+    setProfileBranch(branch);
+    setProfileYear(year);
     if (fbUser) {
-      await updateOwnProfileDoc(fbUser.uid, displayName, rollNo);
+      await updateOwnOnboardingDoc(fbUser.uid, displayName, rollNo, branch, year);
     }
     showToast('Profile saved.');
   }
@@ -1636,315 +2221,273 @@ function ChemDeskApp() {
     setSubjects(snap.subjects);
     setSlots(snap.slots);
     setHasCloudData(true);
-    showToast('Loaded 5 starter subjects and sample schedule into Cloud Firestore.');
+    showToast('Loaded classes, labs, and sample schedule into Cloud Firestore.');
   }
 
-  function handleResetLocalDemo() {
-    localStorage.removeItem(LOCAL_STORAGE_KEY);
-    localStorage.removeItem(STUDY_LOGS_KEY);
-    const fresh = createSeedState();
-    setConfig(fresh.config);
-    setSubjects(fresh.subjects);
-    setSlots(fresh.slots);
-    setExtraClasses(fresh.extraClasses);
-    setCancellations(fresh.cancellations);
-    setRecords(fresh.records);
-    setBaselines({});
-    setAnnouncements(fresh.announcements);
-    setChatMessages(fresh.chatMessages);
-    setMembers(fresh.members);
-    setPolls(fresh.polls);
-    setPollVotes(fresh.pollVotes);
-    setCustomEvents(fresh.calendarEvents.filter((e) => e.source !== 'official-pdf'));
-    setTasks(fresh.tasks);
-    setResources(fresh.resources);
-    setCrAllowlist(fresh.crAllowlist);
-    setAdminRequests(fresh.adminRequests);
-    setStudyLogs(fresh.studyLogs);
-    setLastReadAnnouncementMs(Date.now() - 48 * 3600_000);
-    showToast('Preview data reset.');
+  async function handleLoadDefaultLabs() {
+    const defaultLabs = DEFAULT_SUBJECTS.filter((s) => s.id.endsWith('-lab'));
+    const defaultLabSlots = DEFAULT_SLOTS.filter((slot) => slot.sessionType === 'Lab');
+    if (fbUser) {
+      await addDefaultLabsToCloud(fbUser.uid);
+    }
+    setSubjects((prev) => {
+      const existingIds = new Set(prev.map((s) => s.id));
+      const missing = defaultLabs.filter((s) => !existingIds.has(s.id));
+      return missing.length > 0 ? [...prev, ...missing] : prev;
+    });
+    setSlots((prev) => {
+      const existingIds = new Set(prev.map((s) => s.id));
+      const missing = defaultLabSlots.filter((s) => !existingIds.has(s.id));
+      return missing.length > 0 ? [...prev, ...missing] : prev;
+    });
+    showToast('Added standard labs and weekly lab timings.');
   }
 
-  const isZenActive = zenMode && activeTab === 'study';
-  const roleLabel =
-    currentRole === 'admin' ? 'Admin' : currentRole === 'cr' ? 'CR' : 'Student';
+  const isChatFullBleed = activeTab === 'announcements';
+  const isLockedViewport =
+    activeTab !== 'overview' && activeTab !== 'settings' && activeTab !== 'admin';
+  const headerSubtitle =
+    currentRole === 'cr'
+      ? 'CR · Class Updates'
+      : currentRole === 'student'
+      ? profileBranch && profileBranch !== 'Administration'
+        ? [profileBranch, profileYear].filter(Boolean).join(' · ')
+        : 'Student View'
+      : config.semesterName || currentRole.toUpperCase();
+
+  const handleSelectFocusTheme = (
+    nextId: FocusThemeId,
+    origin: { clientX: number; clientY: number }
+  ) => {
+    setFocusThemeId(nextId);
+    applyFocusTheme(nextId, origin);
+    playTap();
+  };
+
+  const handleToggleSound = () => {
+    const next = toggleSound();
+    setSoundOn(next);
+    showToast(next ? 'Sound on.' : 'Sound off.');
+  };
+
+  if (!authReady) {
+    return (
+      <div
+        className="min-h-screen flex flex-col items-center justify-center gap-3"
+        style={{ background: 'var(--bg)', color: 'var(--ink)' }}
+      >
+        <img
+          src="/assets/aistudio/swiss-neo-icon-light-transparent_a1e1d96a.png"
+          alt="Class Sarthi"
+          className="w-14 h-14 object-contain animate-pulse"
+        />
+        <p className="text-xs" style={{ color: 'var(--mute)' }}>
+          Loading Class Sarthi…
+        </p>
+      </div>
+    );
+  }
+
+  if (!fbUser) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <LoginScreen
+          loading={authSubmitting}
+          error={authError}
+          onSignIn={handleSignIn}
+        />
+      </MotionConfig>
+    );
+  }
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className="relative min-h-screen bg-[#090B12] text-[#F7F4EF] overflow-x-clip">
-      {/* Subtle interactive mouse-follow ambient aurora */}
-      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
-        <div className="aurora-orb-a absolute -top-40 -right-24 w-[48vw] h-[48vw] max-w-[680px] max-h-[680px] rounded-full blur-[120px] opacity-35 bg-gradient-to-br from-[#6d48c4]/45 to-[#38bdf8]/20" />
-        <div className="aurora-orb-b absolute -bottom-48 -left-28 w-[46vw] h-[46vw] max-w-[640px] max-h-[640px] rounded-full blur-[125px] opacity-30 bg-gradient-to-tr from-[#2c807a]/45 to-[#f2a65a]/25" />
-        <motion.div
-          style={{ x: glowX, y: glowY }}
-          className="hidden lg:block absolute top-0 left-0 w-[480px] h-[480px] rounded-full blur-[110px] opacity-[0.14] bg-[radial-gradient(circle,rgba(242,166,90,0.65)_0%,rgba(139,92,246,0.35)_50%,transparent_75%)] will-change-transform"
-        />
-      </div>
-
-      {/* Main Full-Width Content Canvas (zero static sidebar) */}
-      <div className="relative z-10 flex flex-col min-h-screen">
-        {!isZenActive && (
-        <header className="sticky top-0 z-30 pt-3 px-3 sm:px-6 lg:px-8 pointer-events-none">
-          <div className="pointer-events-auto max-w-[1380px] mx-auto h-14 px-3.5 sm:px-5 rounded-2xl glass-dock flex items-center justify-between gap-3">
-            {/* Brand + Active Space */}
-            <div className="flex items-center gap-3 min-w-0">
-              <motion.a
-                whileHover={{ scale: 1.03 }}
-                whileTap={{ scale: 0.96 }}
-                href="#overview"
-                onClick={(e) => {
-                  e.preventDefault();
-                  setActiveTab('overview');
-                }}
-                className="flex items-center gap-2 text-base sm:text-lg font-bold tracking-tight text-[#F7F4EF] whitespace-nowrap shrink-0"
-                style={{ fontFamily: 'var(--font-display)' }}
-              >
-                <span
-                  aria-hidden="true"
-                  className="w-2.5 h-2.5 rounded-full bg-gradient-to-br from-[#F2A65A] to-[#4CC9B8] shadow-[0_0_12px_rgba(242,166,90,0.65)]"
-                />
-                ChemDesk
-              </motion.a>
-              {activeTab !== 'overview' && (
-                <>
-                  <span className="hidden sm:inline text-white/20" aria-hidden="true">/</span>
-                  <span className="hidden sm:inline text-xs font-medium text-[#CFD2DF] truncate">
-                    {NAV_TITLES[activeTab]}
-                  </span>
-                </>
-              )}
-              {pomoRunning && activeTab !== 'study' && (
-                <motion.button
-                  initial={{ opacity: 0, scale: 0.9 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  type="button"
-                  onClick={() => setActiveTab('study')}
-                  className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#F2A65A]/18 border border-[#F2A65A]/35 text-[11px] font-mono font-semibold text-[#F2A65A] tabular-nums cursor-pointer"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#F2A65A] animate-pulse" aria-hidden="true" />
-                  {formatTimerSeconds(pomoSecondsLeft)}
-                </motion.button>
-              )}
-            </div>
-
-            {/* Center Quick Jump (Cmd+K) Pill */}
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.97 }}
-              onClick={() => setCmdOpen(true)}
-              aria-label="Open quick jump palette"
-              className="hidden md:flex items-center justify-between gap-4 w-72 px-3.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.1] text-xs text-[#9398AC] hover:text-[#F7F4EF] transition-colors cursor-pointer"
+    <div
+      className={`relative min-h-screen overflow-x-clip flex flex-col md:flex-row ${
+        isChatFullBleed
+          ? 'h-screen overflow-hidden'
+          : isLockedViewport
+          ? 'md:h-screen md:overflow-hidden'
+          : ''
+      }`}
+      style={{ background: 'var(--bg)', color: 'var(--ink)' }}
+    >
+      {/* Left Sidebar Rail (desktop) / Slim Drawer Header (mobile) */}
+      <FocusHeader
+          items={dockNavItems}
+          activeTab={activeTab}
+          onSelect={(tab) => {
+            playTap();
+            handleNavigate(tab);
+          }}
+          subtitle={headerSubtitle}
+          pomoRunning={pomoRunning}
+          pomoSecondsLeft={pomoSecondsLeft}
+          unreadAnnCount={unreadAnnCount}
+          openAdminReqCount={openAdminReqCount}
+          bellCount={bellCount}
+          soundOn={soundOn}
+          onToggleSound={handleToggleSound}
+          onOpenThemes={() => {
+            playTap();
+            setThemePickerOpen(true);
+          }}
+          onOpenSearch={() => setCmdOpen(true)}
+          notifOpen={notifOpen}
+          onToggleNotif={() => setNotifOpen((o) => !o)}
+          canManageClassWide={canManageClassWide}
+          onOpenMassBunk={() => setMassBunkModal({ open: true, date: selectedDate })}
+          notifPanel={
+            <motion.div
+              initial={{ opacity: 0, y: 8, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 6, scale: 0.97 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+              className="w-80 max-w-[calc(100vw-1.5rem)] rounded-[24px] shadow-2xl overflow-hidden"
+              style={{
+                background: 'var(--card)',
+                border: '1px solid var(--line)',
+                color: 'var(--ink)',
+              }}
             >
-              <span className="inline-flex items-center gap-2 truncate">
-                <Search className="w-3.5 h-3.5 text-[#F2A65A]" aria-hidden="true" />
-                Jump anywhere or switch vibe...
-              </span>
-              <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded-md bg-white/[0.08] text-[#CFD2DF]">
-                ⌘K
-              </kbd>
-            </motion.button>
-
-            {/* Right Actions: Search (mobile), Bell, Cancel Class, Profile */}
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setCmdOpen(true)}
-                aria-label="Quick jump"
-                className="md:hidden p-2 text-[#CFD2DF] hover:text-[#F7F4EF] hover:bg-white/[0.08] rounded-xl transition-colors cursor-pointer"
+              <div
+                className="px-4 py-3 flex items-center justify-between"
+                style={{ borderBottom: '1px solid var(--line)' }}
               >
-                <Search className="w-4 h-4" />
-              </button>
-
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.94 }}
-                onClick={() => setFeatureReqOpen(true)}
-                title="Request a feature or send feedback"
-                aria-label="Request a feature"
-                className="inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-xl bg-[#F2A65A]/12 hover:bg-[#F2A65A]/22 border border-[#F2A65A]/30 text-xs font-medium text-[#F2A65A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden lg:inline">Request Feature</span>
-              </motion.button>
-
-              <div className="relative">
+                <span className="text-xs font-semibold" style={{ color: 'var(--ink)' }}>
+                  Alerts &amp; Notices
+                </span>
                 <button
                   type="button"
-                  onClick={() => setNotifOpen((o) => !o)}
-                  aria-label={`Notifications (${bellCount})`}
-                  className="relative p-2 text-[#CFD2DF] hover:text-[#F7F4EF] hover:bg-white/[0.08] rounded-xl transition-colors cursor-pointer"
+                  onClick={handleMarkNotificationsRead}
+                  className="text-xs font-semibold hover:underline cursor-pointer"
+                  style={{ color: 'var(--sun)' }}
                 >
-                  <Bell className="w-4 h-4" />
-                  {bellCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 bg-[#F2A65A] text-[#17110A] text-[10px] font-mono font-bold rounded-full flex items-center justify-center tabular-nums">
-                      {bellCount}
-                    </span>
-                  )}
+                  Mark read
                 </button>
-
-                <AnimatePresence>
-                  {notifOpen && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 10, scale: 0.96 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: 6, scale: 0.97 }}
-                      transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-                      className="absolute right-0 mt-2.5 w-80 max-w-[calc(100vw-2rem)] glass-panel-strong rounded-3xl shadow-2xl z-40 overflow-hidden"
-                    >
-                      <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between">
-                        <span className="text-xs font-semibold text-[#F7F4EF]">
-                          Alerts &amp; Notices
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleMarkNotificationsRead}
-                          className="text-xs font-medium text-[#4CC9B8] hover:underline cursor-pointer"
-                        >
-                          Mark read
-                        </button>
-                      </div>
-                      <div className="max-h-80 overflow-y-auto divide-y divide-white/[0.06]">
-                        {openAdminRequests.slice(0, 3).map((req) => (
-                          <button
-                            key={req.id}
-                            type="button"
-                            onClick={() => {
-                              setActiveTab('settings');
-                              setNotifOpen(false);
-                            }}
-                            className="w-full p-3.5 text-left text-xs bg-[#F2A65A]/[0.06] hover:bg-[#F2A65A]/[0.12] cursor-pointer"
-                          >
-                            <p className="font-semibold text-[#F2A65A] inline-flex items-center gap-1.5">
-                              <Lightbulb className="w-3 h-3" aria-hidden="true" />
-                              {req.category}
-                            </p>
-                            <p className="text-[#F7F4EF] mt-0.5 line-clamp-1">{req.subject}</p>
-                            <p className="text-[#9398AC] mt-0.5 line-clamp-1">
-                              From {req.authorName}
-                            </p>
-                          </button>
-                        ))}
-                        {dueAlerts.slice(0, 3).map(({ event, label, severity }) => (
-                          <button
-                            key={event.id}
-                            type="button"
-                            onClick={() => {
-                              setActiveTab('calendar');
-                              setNotifOpen(false);
-                            }}
-                            className="w-full p-3.5 text-left text-xs hover:bg-white/[0.06] cursor-pointer"
-                          >
-                            <p
-                              className={`font-semibold ${
-                                severity === 'urgent' ? 'text-[#F28298]' : 'text-[#F2A65A]'
-                              }`}
-                            >
-                              {label}
-                            </p>
-                            <p className="text-[#F7F4EF] mt-0.5 line-clamp-1">{event.title}</p>
-                            <p className="text-[#9398AC] font-mono mt-0.5">{event.startDate}</p>
-                          </button>
-                        ))}
-                        {announcements.slice(0, 4).map((ann) => {
-                          const unread = ann.createdAtMs > lastReadAnnouncementMs;
-                          return (
-                            <button
-                              key={ann.id}
-                              type="button"
-                              onClick={() => {
-                                setActiveTab('announcements');
-                                handleMarkNotificationsRead();
-                              }}
-                              className={`w-full p-3.5 text-left text-xs hover:bg-white/[0.06] cursor-pointer ${
-                                unread ? 'bg-[#4CC9B8]/[0.06]' : ''
-                              }`}
-                            >
-                              <p className="font-semibold text-[#F7F4EF] line-clamp-1">
-                                {ann.title}
-                              </p>
-                              <p className="text-[#9398AC] mt-0.5 line-clamp-2">{ann.body}</p>
-                              <p className="text-[#8B90A3] mt-1">
-                                {ann.authorName} · {ann.category}
-                              </p>
-                            </button>
-                          );
-                        })}
-                        {dueAlerts.length === 0 && announcements.length === 0 && (
-                          <p className="p-5 text-center text-xs text-[#9398AC]">
-                            You are all caught up.
-                          </p>
-                        )}
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
               </div>
+              <div className="max-h-80 overflow-y-auto divide-y" style={{ borderColor: 'var(--line)' }}>
+                {openAdminRequests.slice(0, 3).map((req) => (
+                  <button
+                    key={req.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(currentRole === 'admin' ? 'admin' : 'settings');
+                      setNotifOpen(false);
+                    }}
+                    className="w-full p-3.5 text-left text-xs cursor-pointer"
+                    style={{ background: 'var(--well)', borderColor: 'var(--line)' }}
+                  >
+                    <p
+                      className="font-semibold inline-flex items-center gap-1.5"
+                      style={{ color: 'var(--sun)' }}
+                    >
+                      <Lightbulb className="w-3 h-3" aria-hidden="true" />
+                      {req.category}
+                    </p>
+                    <p className="mt-0.5 line-clamp-1" style={{ color: 'var(--ink)' }}>
+                      {req.subject}
+                    </p>
+                    <p className="mt-0.5 line-clamp-1" style={{ color: 'var(--mute)' }}>
+                      From {req.authorName}
+                    </p>
+                  </button>
+                ))}
+                {dueAlerts.slice(0, 3).map(({ event, label, severity }) => (
+                  <button
+                    key={event.id}
+                    type="button"
+                    onClick={() => {
+                      handleNavigate('calendar');
+                      setNotifOpen(false);
+                    }}
+                    className="w-full p-3.5 text-left text-xs cursor-pointer"
+                    style={{ borderColor: 'var(--line)' }}
+                  >
+                    <p
+                      className="font-semibold"
+                      style={{ color: severity === 'urgent' ? '#ef6b7e' : 'var(--sun)' }}
+                    >
+                      {label}
+                    </p>
+                    <p className="mt-0.5 line-clamp-1" style={{ color: 'var(--ink)' }}>
+                      {event.title}
+                    </p>
+                    <p className="font-mono mt-0.5" style={{ color: 'var(--mute)' }}>
+                      {event.startDate}
+                    </p>
+                  </button>
+                ))}
+                {announcements.slice(0, 4).map((ann) => (
+                  <button
+                    key={ann.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('announcements');
+                      handleMarkNotificationsRead();
+                    }}
+                    className="w-full p-3.5 text-left text-xs cursor-pointer"
+                    style={{ borderColor: 'var(--line)' }}
+                  >
+                    <p className="font-semibold line-clamp-1" style={{ color: 'var(--ink)' }}>
+                      {ann.title}
+                    </p>
+                    <p className="mt-0.5 line-clamp-2" style={{ color: 'var(--mute)' }}>
+                      {ann.body}
+                    </p>
+                    <p className="mt-1" style={{ color: 'var(--mute)' }}>
+                      {ann.authorName} · {ann.category}
+                    </p>
+                  </button>
+                ))}
+                {dueAlerts.length === 0 && announcements.length === 0 && openAdminRequests.length === 0 && (
+                  <p className="p-5 text-center text-xs" style={{ color: 'var(--mute)' }}>
+                    You are all caught up.
+                  </p>
+                )}
+              </div>
+            </motion.div>
+          }
+        />
 
-              {canManageClassWide ? (
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => setMassBunkModal({ open: true, date: selectedDate })}
-                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#071312] bg-[#4CC9B8] rounded-xl hover:bg-[#5FD6C6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Ban className="w-3.5 h-3.5" aria-hidden="true" />
-                  Cancel Class
-                </motion.button>
-              ) : (
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => setActiveTab('study')}
-                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#17110A] bg-[#F2A65A] rounded-xl hover:bg-[#F5B777] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Timer className="w-3.5 h-3.5" aria-hidden="true" />
-                  Focus
-                </motion.button>
-              )}
-
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.94 }}
-                onClick={() => setActiveTab('settings')}
-                title={`${profileName} (${roleLabel})`}
-                aria-label="Open account and settings"
-                className="flex items-center gap-2 px-1 xl:pl-1.5 xl:pr-2.5 py-1 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] transition-colors cursor-pointer"
-              >
-                <span className="w-6 h-6 rounded-lg bg-gradient-to-br from-[#F2A65A]/80 to-[#A892F2]/80 text-[#0B0D16] text-[11px] font-bold flex items-center justify-center shrink-0">
-                  {profileName.trim().charAt(0).toUpperCase() || 'O'}
-                </span>
-                <span className="hidden xl:inline text-xs font-medium text-[#F7F4EF] max-w-[110px] truncate">
-                  {roleLabel}
-                </span>
-              </motion.button>
-            </div>
-          </div>
-        </header>
-        )}
-
+      {/* Main Content Area beside the Left Rail */}
+      <div
+        className={`relative z-10 flex flex-col flex-1 min-w-0 ${
+          isChatFullBleed ? 'min-h-0' : isLockedViewport ? 'md:min-h-0' : ''
+        }`}
+      >
         <main
-          className={`flex-1 w-full mx-auto ${
-            isZenActive
-              ? 'p-3 sm:p-4 max-w-none'
-              : 'px-3 sm:px-6 lg:px-8 pt-5 pb-28 sm:pb-32 max-w-[1380px]'
+          className={`flex-1 w-full mx-auto min-w-0 ${
+            activeTab === 'schedule'
+              ? 'px-2.5 sm:px-3.5 py-2.5 md:py-3 min-h-0 flex flex-col md:overflow-hidden'
+              : isChatFullBleed
+              ? 'px-3 sm:px-5 py-2.5 md:py-3 max-w-[1220px] min-h-0 flex flex-col overflow-hidden'
+              : isLockedViewport
+              ? 'px-3 sm:px-5 py-3 md:py-4 max-w-[1220px] md:min-h-0 md:flex md:flex-col md:overflow-y-auto'
+              : 'px-3 sm:px-5 py-3 md:py-4 max-w-[1380px] pb-12'
           }`}
         >
           {cloudLoading ? (
-            <div className="space-y-4 animate-pulse">
-              <div className="h-44 bg-white/[0.04] rounded-3xl" />
-              <div className="h-24 bg-white/[0.04] rounded-3xl" />
-              <div className="h-72 bg-white/[0.04] rounded-3xl" />
+            <div className="space-y-3.5 animate-pulse">
+              <div className="h-[380px] rounded-[32px]" style={{ background: 'var(--card)' }} />
+              <div className="h-24 rounded-[26px]" style={{ background: 'var(--card)' }} />
+              <div className="h-72 rounded-[24px]" style={{ background: 'var(--card)' }} />
             </div>
           ) : (
             <AnimatePresence mode="wait">
             <motion.div
               key={activeTab}
-              initial={{ opacity: 0, y: 18, scale: 0.985, filter: 'blur(5px)' }}
-              animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
-              exit={{ opacity: 0, y: -12, scale: 0.99, filter: 'blur(4px)' }}
-              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              initial={{ opacity: 0, y: 10, scale: 0.992 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.992 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className={
+                isChatFullBleed || activeTab === 'schedule'
+                  ? 'flex-1 min-h-0 flex flex-col'
+                  : isLockedViewport
+                  ? 'md:flex-1 md:min-h-0 md:flex md:flex-col'
+                  : undefined
+              }
             >
               {activeTab === 'overview' && (
                 <OverviewView
@@ -1954,91 +2497,74 @@ function ChemDeskApp() {
                   overallStats={overallStats}
                   subjectRows={subjectRows}
                   dailyOccurrences={dailyOccurrences}
+                  todayOccurrences={todayOccurrences}
+                  calendarEvents={calendarEvents}
                   announcements={announcements}
                   dueAlerts={dueAlerts}
                   openTaskCount={openTaskCount}
                   canManageClassWide={canManageClassWide}
+                  subjects={subjects}
                   sceneId={sceneId}
                   onChangeScene={setSceneId}
+                  showParticles={showParticles}
+                  onToggleParticles={() => setShowParticles((p) => !p)}
                   userName={profileName}
+                  pomoMode={pomoMode}
                   pomoSecondsLeft={pomoSecondsLeft}
                   pomoTotalSeconds={pomoCustomMinutes[pomoMode] * 60}
                   pomoRunning={pomoRunning}
+                  pomoSound={pomoSound}
                   pomoCompleted={pomoCompleted}
+                  pomoSubjectId={pomoSubjectId}
+                  pomoCustomMinutes={pomoCustomMinutes}
+                  onSelectPomoMode={handleSelectPomoMode}
                   onTogglePomoRun={handleTogglePomoRun}
                   onResetPomo={handleResetPomo}
+                  onTogglePomoSound={() => setPomoSound((s) => !s)}
+                  onChangeFocusSubject={setPomoSubjectId}
+                  onChangePomoCustomMinutes={handleChangePomoMinutes}
                   tasks={tasks}
                   onAddTask={handleAddTask}
                   onToggleTask={handleToggleTask}
+                  onDeleteTask={handleDeleteTask}
+                  onOpenMonthView={() => {
+                    setScheduleViewMode('month');
+                    setActiveTab('schedule');
+                  }}
+                  onOpenTimelineView={() => {
+                    setScheduleViewMode('timeline');
+                    setActiveTab('schedule');
+                  }}
                   todayStr={todayStr}
                   onMarkAttendance={handleMarkAttendance}
+                  onMarkAttendanceBatch={handleMarkAttendanceBatch}
                   onOpenMassBunk={(date, slotId) =>
                     setMassBunkModal({ open: true, date, slotId })
                   }
                   onRestoreCancellation={handleRestoreCancellation}
-                  onNavigate={setActiveTab}
-                />
-              )}
-              {activeTab === 'study' && (
-                <StudySpaceView
-                  subjects={subjects}
-                  todayStr={todayStr}
-                  mode={pomoMode}
-                  secondsLeft={pomoSecondsLeft}
-                  totalSeconds={pomoCustomMinutes[pomoMode] * 60}
-                  isRunning={pomoRunning}
-                  soundEnabled={pomoSound}
-                  completedSessions={pomoCompleted}
-                  focusSubjectId={pomoSubjectId}
-                  customMinutes={pomoCustomMinutes}
-                  onSelectMode={handleSelectPomoMode}
-                  onToggleRun={handleTogglePomoRun}
-                  onResetTimer={handleResetPomo}
-                  onToggleSound={() => setPomoSound((s) => !s)}
-                  onChangeFocusSubject={setPomoSubjectId}
-                  onChangeCustomMinutes={handleChangePomoMinutes}
-                  tasks={tasks}
-                  onAddTask={handleAddTask}
-                  onToggleTask={handleToggleTask}
-                  onDeleteTask={handleDeleteTask}
-                  onClearCompletedTasks={handleClearCompletedTasks}
-                  sceneId={sceneId}
-                  userName={profileName}
-                  onChangeScene={setSceneId}
-                  showParticles={showParticles}
-                  onToggleParticles={() => setShowParticles((p) => !p)}
-                  zenMode={zenMode}
-                  onToggleZenMode={() => setZenMode((z) => !z)}
-                />
-              )}
-              {activeTab === 'calendar' && (
-                <CalendarView
-                  todayStr={todayStr}
-                  events={calendarEvents}
-                  subjects={subjects}
-                  currentUserId={currentUserId}
-                  canManageClassWide={canManageClassWide}
-                  onAddEvent={handleAddCalendarEvent}
-                  onDeleteEvent={handleDeleteCalendarEvent}
-                  tasks={tasks}
-                  onAddTask={handleAddTask}
-                  onToggleTask={handleToggleTask}
-                  onDeleteTask={handleDeleteTask}
+                  onNavigate={handleNavigate}
+                  currentRole={currentRole}
+                  onCreateAnnouncement={handleCreateAnnouncement}
+                  onTogglePinAnnouncement={handleTogglePin}
+                  onDeleteAnnouncement={handleDeleteAnnouncement}
                 />
               )}
               {activeTab === 'attendance' && (
                 <AttendanceView
                   config={config}
                   subjectRows={subjectRows}
+                  records={records}
                   baselines={baselines}
-                  slots={slots}
+                  slots={effectiveSlots}
                   extraClasses={extraClasses}
-                  cancellations={cancellations}
+                  cancellations={effectiveCancellations}
                   canManageClassWide={canManageClassWide}
                   onAddSubject={() => setSubjectModal({ open: true, editing: null })}
                   onEditSubject={(sub) => setSubjectModal({ open: true, editing: sub })}
                   onDeleteSubject={handleDeleteSubject}
-                  onSaveBaseline={handleSaveBaseline}
+                  onMarkAttendance={handleMarkAttendance}
+                  onMarkAttendanceBatch={handleMarkAttendanceBatch}
+                  onLoadDefaultLabs={handleLoadDefaultLabs}
                 />
               )}
               {activeTab === 'documents' && (
@@ -2047,6 +2573,9 @@ function ChemDeskApp() {
                   resources={resources}
                   canUploadResources={canManageClassWide}
                   bookmarkedIds={bookmarkedDocIds}
+                  attendanceStats={overallStats}
+                  announcements={announcements}
+                  onNavigate={handleNavigate}
                   onToggleBookmark={handleToggleBookmark}
                   onAddResource={handleAddResource}
                   onDeleteResource={handleDeleteResource}
@@ -2055,19 +2584,42 @@ function ChemDeskApp() {
               {activeTab === 'schedule' && (
                 <ScheduleView
                   todayStr={todayStr}
+                  viewMode={scheduleViewMode}
+                  onViewModeChange={setScheduleViewMode}
                   subjects={subjects}
-                  slots={slots}
+                  slots={effectiveSlots}
                   extraClasses={extraClasses}
-                  cancellations={cancellations}
+                  cancellations={effectiveCancellations}
+                  personalBlocks={personalBlocks}
+                  calendarEvents={calendarEvents}
+                  tasks={tasks}
+                  currentUserId={currentUserId}
                   canManageClassWide={canManageClassWide}
                   onAddSlot={handleAddSlot}
+                  onUpdateSlot={handleUpdateSlot}
                   onDeleteSlot={handleDeleteSlot}
                   onAddExtraClass={handleAddExtraClass}
                   onDeleteExtraClass={handleDeleteExtraClass}
+                  onAddPersonalBlock={handleAddPersonalBlock}
+                  onUpdatePersonalBlock={handleUpdatePersonalBlock}
+                  onDeletePersonalBlock={handleDeletePersonalBlock}
                   onOpenMassBunk={(date, slotId) =>
                     setMassBunkModal({ open: true, date, slotId })
                   }
                   onRestoreCancellation={handleRestoreCancellation}
+                  onImportSchedule={handleImportSchedule}
+                  onAddEvent={handleAddCalendarEvent}
+                  onUpdateEvent={handleUpdateCalendarEvent}
+                  onDeleteEvent={handleDeleteCalendarEvent}
+                  googleAllowed={isWorkspaceApproved}
+                  googleConnected={isWorkspaceApproved && Boolean(workspaceToken)}
+                  googleLoading={googleLoading}
+                  googleError={isWorkspaceApproved ? googleError : null}
+                  googleEvents={isWorkspaceApproved ? googleEvents : []}
+                  onConnectGoogle={isWorkspaceApproved ? handleConnectWorkspace : undefined}
+                  onRefreshGoogle={isWorkspaceApproved ? () => refreshGoogleWorkspace() : undefined}
+                  onAddGoogleEvent={isWorkspaceApproved ? handleAddGoogleEvent : undefined}
+                  onDeleteGoogleEvent={isWorkspaceApproved ? handleDeleteGoogleEvent : undefined}
                 />
               )}
               {activeTab === 'announcements' && (
@@ -2077,15 +2629,19 @@ function ChemDeskApp() {
                   polls={polls}
                   pollVotes={pollVotes}
                   subjects={subjects}
-                  slots={slots}
+                  slots={effectiveSlots}
                   todayStr={todayStr}
+                  groupTitle={config.department || 'Class-Sarthi Group'}
+                  memberCount={members.length || config.batchSize}
                   currentRole={currentRole}
                   currentUserId={currentUserId}
                   canPostAnnouncements={canManageClassWide}
+                  chatRetentionDays={config.chatRetentionDays ?? 7}
+                  onUpdateChatRetention={handleUpdateChatRetention}
                   browserNotifEnabled={browserNotifEnabled}
                   onToggleBrowserNotif={handleToggleBrowserNotif}
                   onCreateAnnouncement={handleCreateAnnouncement}
-                  onTogglePin={handleTogglePin}
+                  onTogglePinAnnouncement={handleTogglePin}
                   onDeleteAnnouncement={handleDeleteAnnouncement}
                   onSendChatMessage={handleSendChatMessage}
                   onTogglePinChatMessage={handleTogglePinChatMessage}
@@ -2101,32 +2657,106 @@ function ChemDeskApp() {
                 <SettingsView
                   isAuthenticated={isAuthenticated}
                   userEmail={fbUser?.email || ''}
-                  userName={profileName}
+                  userName={profileName || fbUser?.displayName || 'Student'}
                   userRollNo={profileRollNo}
-                  userBranch={profileBranch}
-                  userYear={profileYear}
+                  userBranch={
+                    currentRole !== 'admin' && profileBranch === 'Administration'
+                      ? ''
+                      : profileBranch
+                  }
+                  userYear={
+                    currentRole !== 'admin' && profileYear === 'Admin'
+                      ? ''
+                      : profileYear
+                  }
+                  userPhotoUrl={fbUser?.photoURL ?? null}
                   currentUserId={currentUserId}
                   currentRole={currentRole}
-                  config={config}
-                  members={members}
-                  crAllowlist={crAllowlist}
-                  adminRequests={adminRequests}
+                  isRealAdmin={isRealAdmin}
+                  adminViewMode={adminViewMode}
+                  onChangeAdminViewMode={
+                    isRealAdmin
+                      ? (mode) => {
+                          setAdminViewMode(mode);
+                          playTap();
+                          showToast(
+                            mode === 'admin'
+                              ? 'Back to Admin view.'
+                              : mode === 'cr'
+                              ? 'Previewing CR view.'
+                              : 'Previewing Student view.'
+                          );
+                        }
+                      : undefined
+                  }
+                  adminRequests={
+                    currentRole === 'admin'
+                      ? adminRequests
+                      : adminRequests.filter((r) => r.authorId === currentUserId)
+                  }
                   canManageClassWide={canManageClassWide}
-                  hasCloudData={hasCloudData}
+                  sceneId={sceneId}
+                  onChangeScene={setSceneId}
+                  showParticles={showParticles}
+                  onToggleParticles={() => setShowParticles((p) => !p)}
+                  browserNotifEnabled={browserNotifEnabled}
+                  onToggleBrowserNotif={handleToggleBrowserNotif}
+                  googleAllowed={isWorkspaceApproved}
+                  googleConnected={isWorkspaceApproved && Boolean(workspaceToken)}
+                  onConnectGoogle={isWorkspaceApproved ? handleConnectWorkspace : undefined}
+                  onOpenAdmin={canManageClassWide ? () => setActiveTab('admin') : undefined}
                   onSignIn={handleSignIn}
                   onSignOut={handleSignOut}
                   onUpdateProfile={handleUpdateProfile}
-                  onUpdateConfig={handleUpdateConfig}
-                  onUpdateMemberRole={handleUpdateMemberRole}
-                  onAddCrEmail={handleAddCrEmail}
-                  onRemoveCrEmail={handleRemoveCrEmail}
                   onCreateAdminRequest={handleCreateAdminRequest}
                   onUpdateAdminRequest={handleUpdateAdminRequest}
                   onDeleteAdminRequest={handleDeleteAdminRequest}
+                  onOpenFeatureRequest={() => setFeatureReqOpen(true)}
+                />
+              )}
+              {activeTab === 'admin' && canManageClassWide && (
+                <AdminView
+                  currentRole={currentRole}
+                  currentUserId={currentUserId}
+                  currentUserEmail={fbUser?.email || ''}
+                  todayStr={todayStr}
+                  config={config}
+                  hasCloudData={hasCloudData}
+                  subjects={subjects}
+                  slots={slots}
+                  extraClasses={extraClasses}
+                  cancellations={cancellations}
+                  classEvents={calendarEvents.filter(
+                    (e) => e.scope === 'class' && e.source !== 'official-pdf'
+                  )}
+                  members={members}
+                  adminUsers={adminUsers}
+                  crAllowlist={crAllowlist}
+                  workspaceAllowlist={workspaceAllowlist}
+                  adminRequests={adminRequests}
+                  loadingAdminData={loadingAdminData}
+                  onRefreshAdminData={handleRefreshAdminData}
+                  onApproveWorkspaceEmail={handleApproveWorkspaceEmail}
+                  onRemoveWorkspaceEmail={handleRemoveWorkspaceEmail}
+                  onAddCrEmail={handleAddCrEmail}
+                  onRemoveCrEmail={handleRemoveCrEmail}
+                  onUpdateMemberRole={handleUpdateMemberRole}
+                  onUpdateConfig={handleUpdateConfig}
                   onInitializeCloudDefaults={handleInitializeCloudDefaults}
-                  onResetLocalDemo={handleResetLocalDemo}
-                  previewRole={previewRole}
-                  onChangePreviewRole={setPreviewRole}
+                  onAddSubject={() => setSubjectModal({ open: true, editing: null })}
+                  onEditSubject={(sub) => setSubjectModal({ open: true, editing: sub })}
+                  onDeleteSubject={handleDeleteSubject}
+                  onAddSlot={handleAddSlot}
+                  onDeleteSlot={handleDeleteSlot}
+                  onAddExtraClass={handleAddExtraClass}
+                  onDeleteExtraClass={handleDeleteExtraClass}
+                  onOpenMassBunk={(date) => setMassBunkModal({ open: true, date })}
+                  onRestoreCancellation={handleRestoreCancellation}
+                  onAddClassEvent={handleAddCalendarEvent}
+                  onDeleteClassEvent={handleDeleteCalendarEvent}
+                  onCreateAdminRequest={handleCreateAdminRequest}
+                  onUpdateAdminRequest={handleUpdateAdminRequest}
+                  onDeleteAdminRequest={handleDeleteAdminRequest}
                 />
               )}
             </motion.div>
@@ -2135,37 +2765,27 @@ function ChemDeskApp() {
         </main>
       </div>
 
-      {/* macOS-style Magnifying Floating Glass Bottom Dock (Desktop) & Labelled Tab Bar (Mobile) */}
-      {!isZenActive && (
-        <FloatingDock
-          items={NAV_ITEMS}
-          activeTab={activeTab}
-          onSelect={setActiveTab}
-          pomoRunning={pomoRunning}
-          pomoSecondsLeft={pomoSecondsLeft}
-          unreadAnnCount={unreadAnnCount}
-          openAdminReqCount={openAdminReqCount}
-          sceneId={sceneId}
-          onChangeScene={setSceneId}
-          canManageClassWide={canManageClassWide}
-          onOpenMassBunk={() => setMassBunkModal({ open: true, date: selectedDate })}
-          onOpenFeatureRequest={() => setFeatureReqOpen(true)}
-        />
-      )}
+      {/* Theme Picker Modal with live painted sunrise swatches */}
+      <ThemePickerModal
+        open={themePickerOpen}
+        activeThemeId={focusThemeId}
+        onSelect={handleSelectFocusTheme}
+        onClose={() => setThemePickerOpen(false)}
+      />
 
       {/* Quick Jump Command Palette (Cmd/Ctrl+K) */}
       <CommandPalette
         open={cmdOpen}
         onClose={() => setCmdOpen(false)}
-        navItems={NAV_ITEMS}
-        onNavigate={setActiveTab}
+        navItems={dockNavItems}
+        onNavigate={handleNavigate}
         sceneId={sceneId}
         onChangeScene={setSceneId}
         pomoRunning={pomoRunning}
         onTogglePomoRun={handleTogglePomoRun}
         canManageClassWide={canManageClassWide}
         onOpenMassBunk={() => setMassBunkModal({ open: true, date: selectedDate })}
-        onOpenFeatureRequest={() => setFeatureReqOpen(true)}
+        onOpenAssistant={() => setAssistantOpen(true)}
       />
 
       {/* Modals */}
@@ -2191,6 +2811,8 @@ function ChemDeskApp() {
         displayName={profileName}
         userEmail={fbUser?.email || ''}
         initialRollNo={profileRollNo}
+        initialBranch={profileBranch}
+        initialYear={profileYear}
         onComplete={handleCompleteOnboarding}
       />
       <FeatureRequestModal
@@ -2198,24 +2820,46 @@ function ChemDeskApp() {
         onClose={() => setFeatureReqOpen(false)}
         isAdmin={currentRole === 'admin'}
         openCount={openAdminReqCount}
-        onOpenInbox={() => setActiveTab('settings')}
+        onOpenInbox={() => setActiveTab(currentRole === 'admin' ? 'admin' : 'settings')}
         onSubmit={handleCreateAdminRequest}
+      />
+      <StudyAssistantDrawer
+        open={assistantOpen}
+        onClose={() => setAssistantOpen(false)}
+        semesterName={config.semesterName}
+        attendanceSummary={`${overallStats.percentage.toFixed(1)}% overall (${overallStats.present}/${overallStats.totalConducted} classes), target ${config.thresholdPercent}%`}
+        subjectNames={subjects.map((s) => s.name)}
       />
 
       <AnimatePresence>
         {toast && (
           <motion.div
-            key="app-toast"
+            key={`app-toast-${toast.id}`}
             role="status"
             aria-live="polite"
             initial={{ opacity: 0, y: 16, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.96 }}
             transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-            className="fixed bottom-24 right-5 z-50 flex items-center gap-2 px-4 py-2.5 glass-panel-strong text-[#F7F4EF] text-xs font-medium rounded-2xl"
+            className="f-toast"
           >
-            <CheckCircle2 className="w-4 h-4 text-[#4CC9B8] shrink-0" aria-hidden="true" />
-            {toast}
+            <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: 'var(--sun)' }} aria-hidden="true" />
+            <span>{toast.message}</span>
+            {toast.onUndo && (
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = toast.onUndo;
+                  setToast(null);
+                  void fn?.();
+                }}
+                className="ml-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[12px] font-bold cursor-pointer transition-transform active:scale-95"
+                style={{ background: 'var(--grad)', color: 'var(--on)' }}
+              >
+                <Undo2 className="w-3 h-3" aria-hidden="true" />
+                Undo
+              </button>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
@@ -2227,7 +2871,7 @@ function ChemDeskApp() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <ChemDeskApp />
+      <ClassSarthiApp />
     </ErrorBoundary>
   );
 }

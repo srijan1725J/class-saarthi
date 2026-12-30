@@ -236,14 +236,14 @@ export function parseScheduleCSV(csvText: string): ParsedScheduleResult {
 export function generateScheduleCSVTemplate(): string {
   return [
     'day,start_time,end_time,subject_code,subject_name,room,type,faculty,credits',
-    'Mon,09:00,10:00,MA102,Engineering Mathematics II,LH-204,Lecture,Dr. A. Verma,4',
-    'Mon,10:00,11:00,CH102,Material & Energy Balance,CH-101,Lecture,Dr. R. Sharma,4',
-    'Mon,11:15,12:15,PH102,Applied Physics II,LH-108,Lecture,Dr. S. Patel,3',
-    'Tue,09:00,10:00,CY102,Industrial Chemistry,LH-204,Lecture,Dr. N. Mishra,3',
-    'Tue,10:00,11:00,CS102,Programming & Problem Solving,CC-02,Lecture,Prof. K. Rao,3',
-    'Wed,09:00,10:00,CH102,Material & Energy Balance,CH-101,Tutorial,Dr. R. Sharma,4',
-    'Thu,14:00,16:00,CH102,Material & Energy Balance,Chem Lab,Lab,Dr. R. Sharma,4',
-    'Fri,10:00,11:00,MA102,Engineering Mathematics II,LH-204,Lecture,Dr. A. Verma,4',
+    'Mon,09:00,10:00,PH101,Physics I,LH-108,Lecture,Dr. S. Patel,4',
+    'Mon,10:00,11:00,CH101,Chemistry,LH-204,Lecture,Dr. N. Mishra,4',
+    'Mon,11:15,12:15,EE101,Basic Electrical Engineering,LH-105,Lecture,Prof. K. Rao,4',
+    'Tue,09:00,10:00,MA102,Math II,LH-204,Lecture,Dr. A. Verma,4',
+    'Tue,10:00,11:00,HS101,Communication Skills,LH-102,Lecture,Dr. R. Sharma,2',
+    'Wed,09:00,10:00,EE101,Basic Electrical Engineering,LH-105,Tutorial,Prof. K. Rao,4',
+    'Thu,14:00,16:00,CH101,Chemistry,Chem Lab,Lab,Dr. N. Mishra,4',
+    'Fri,10:00,11:00,MA102,Math II,LH-204,Lecture,Dr. A. Verma,4',
   ].join('\n');
 }
 

@@ -1,14 +1,18 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Ban,
   BarChart2,
   Bell,
-  Check,
+  BellOff,
+  Clock,
   Lock,
+  Megaphone,
+  MessageCircle,
   Pin,
   PinOff,
   Plus,
+  Search,
   Send,
   Trash2,
   Unlock,
@@ -28,6 +32,7 @@ import type {
 } from '../types/domain';
 import { DAY_NAMES, getScheduleDayOfWeek } from '../utils/attendanceMath';
 import { evaluateMassBunkPoll, tallyPollVotes } from '../utils/studentTools';
+import { playDone, playTap } from '../utils/focusFeedback';
 
 interface AnnouncementsViewProps {
   announcements: Announcement[];
@@ -37,20 +42,24 @@ interface AnnouncementsViewProps {
   subjects: Subject[];
   slots: ScheduleSlot[];
   todayStr: string;
+  groupTitle?: string;
+  memberCount?: number;
   currentRole: UserRole;
   currentUserId: string;
   canPostAnnouncements: boolean;
+  chatRetentionDays?: number;
+  onUpdateChatRetention?: (days: number) => Promise<void> | void;
   browserNotifEnabled: boolean;
   onToggleBrowserNotif: () => void;
-  onCreateAnnouncement: (ann: {
+  onCreateAnnouncement?: (ann: {
     title: string;
     body: string;
     priority: AnnouncementPriority;
     category: AnnouncementCategory;
     pinned: boolean;
   }) => Promise<void> | void;
-  onTogglePin: (id: string, pinned: boolean) => void;
-  onDeleteAnnouncement: (id: string) => void;
+  onTogglePinAnnouncement?: (id: string, pinned: boolean) => void;
+  onDeleteAnnouncement?: (id: string) => void;
   onSendChatMessage: (body: string) => Promise<void> | void;
   onTogglePinChatMessage: (id: string, pinned: boolean) => Promise<void> | void;
   onDeleteChatMessage: (id: string) => void;
@@ -66,16 +75,32 @@ interface AnnouncementsViewProps {
   onDeletePoll: (pollId: string) => Promise<void> | void;
 }
 
-const CATEGORIES: AnnouncementCategory[] = [
-  'General',
-  'Mass Bunk',
-  'Schedule',
-  'Exam',
-  'Assignment',
+const RETENTION_OPTIONS = [
+  { days: 1, label: '1d' },
+  { days: 3, label: '3d' },
+  { days: 7, label: '7d' },
+  { days: 14, label: '14d' },
+  { days: 30, label: '30d' },
+  { days: 0, label: 'Off' },
 ];
 
-function formatRelativeTime(ms: number): string {
-  const diffMin = Math.max(0, Math.floor((Date.now() - ms) / 60_000));
+const ANN_CATEGORIES: AnnouncementCategory[] = ['General', 'Mass Bunk', 'Schedule', 'Exam', 'Assignment'];
+
+function formatRetentionLabel(days: number): string {
+  if (days <= 0) return 'Messages kept forever';
+  if (days === 1) return 'Disappears after 1 day';
+  if (days === 7) return 'Disappears after 7 days';
+  if (days === 14) return 'Disappears after 2 weeks';
+  if (days === 30) return 'Disappears after 30 days';
+  return `Disappears after ${days} days`;
+}
+
+function formatClockTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+}
+
+function formatRelative(ms: number): string {
+  const diffMin = Math.floor((Date.now() - ms) / 60_000);
   if (diffMin < 1) return 'Just now';
   if (diffMin < 60) return `${diffMin}m ago`;
   const diffHr = Math.floor(diffMin / 60);
@@ -83,10 +108,6 @@ function formatRelativeTime(ms: number): string {
   const diffDay = Math.floor(diffHr / 24);
   return `${diffDay}d ago`;
 }
-
-type StreamItem =
-  | { kind: 'message'; id: string; createdAtMs: number; message: ChatMessage }
-  | { kind: 'poll'; id: string; createdAtMs: number; poll: Poll };
 
 export function AnnouncementsView({
   announcements,
@@ -96,13 +117,17 @@ export function AnnouncementsView({
   subjects,
   slots,
   todayStr,
+  groupTitle = 'Class Chat',
+  memberCount,
   currentRole,
   currentUserId,
   canPostAnnouncements,
+  chatRetentionDays = 7,
+  onUpdateChatRetention,
   browserNotifEnabled,
   onToggleBrowserNotif,
   onCreateAnnouncement,
-  onTogglePin,
+  onTogglePinAnnouncement,
   onDeleteAnnouncement,
   onSendChatMessage,
   onTogglePinChatMessage,
@@ -113,937 +138,856 @@ export function AnnouncementsView({
   onCloseAndApplyMassBunk,
   onDeletePoll,
 }: AnnouncementsViewProps) {
-  // Announcement side composer (collapsed by default for fewer clicks & cleaner notice board)
-  const [composerOpen, setComposerOpen] = useState(false);
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
-  const [category, setCategory] = useState<AnnouncementCategory>('General');
-  const [priority, setPriority] = useState<AnnouncementPriority>('normal');
-  const [pinned, setPinned] = useState(false);
-  const [annError, setAnnError] = useState('');
-  const [posting, setPosting] = useState(false);
-
-  // Chat composer + WhatsApp-style inline Poll sheet
+  const [mobileTab, setMobileTab] = useState<'chat' | 'announcements'>('chat');
   const [chatText, setChatText] = useState('');
   const [sending, setSending] = useState(false);
-  const [pollSheetOpen, setPollSheetOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [retentionMenuOpen, setRetentionMenuOpen] = useState(false);
+
+  // Poll composer modal
+  const [pollOpen, setPollOpen] = useState(false);
   const [pollQuestion, setPollQuestion] = useState('');
-  const [pollOptions, setPollOptions] = useState(['', '']);
-  const [pollAllowMultiple, setPollAllowMultiple] = useState(true);
-  const [linkEnabled, setLinkEnabled] = useState(false);
-  const [linkDate, setLinkDate] = useState('2027-01-22');
-  const [linkSlotId, setLinkSlotId] = useState('');
-  const [pollError, setPollError] = useState('');
-  const [creatingPoll, setCreatingPoll] = useState(false);
+  const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
+  const [pollAllowMultiple, setPollAllowMultiple] = useState(false);
+  const [isMassBunkPoll, setIsMassBunkPoll] = useState(false);
+  const [bunkDate, setBunkDate] = useState(todayStr);
+  const [bunkSlotId, setBunkSlotId] = useState('');
 
-  // Pinned chat comment cycling & jump highlight
-  const [pinnedIdx, setPinnedIdx] = useState(0);
-  const [highlightedId, setHighlightedId] = useState<string | null>(null);
-  const chatItemRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  // Announcement composer
+  const [annOpen, setAnnOpen] = useState(false);
+  const [annTitle, setAnnTitle] = useState('');
+  const [annBody, setAnnBody] = useState('');
+  const [annCategory, setAnnCategory] = useState<AnnouncementCategory>('General');
+  const [annPriority, setAnnPriority] = useState<AnnouncementPriority>('normal');
+  const [annPinned, setAnnPinned] = useState(false);
+  const [annSubmitting, setAnnSubmitting] = useState(false);
 
-  const subjectMap = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
+  const feedEndRef = useRef<HTMLDivElement>(null);
+  const canDeleteAny = canPostAnnouncements || currentRole === 'cr' || currentRole === 'admin';
+  const showRetentionAdmin = currentRole === 'admin';
 
-  const slotsOnLinkDate = useMemo(() => {
-    const dow = getScheduleDayOfWeek(linkDate || todayStr);
-    return slots
-      .filter((s) => s.dayOfWeek === dow)
-      .sort((a, b) => a.startTime.localeCompare(b.startTime));
-  }, [slots, linkDate, todayStr]);
+  // Filter disappearing messages according to chatRetentionDays (default 7 days)
+  const visibleMessages = useMemo(() => {
+    const cutoffMs = chatRetentionDays > 0 ? Date.now() - chatRetentionDays * 86400_000 : 0;
+    const q = searchQuery.trim().toLowerCase();
+    return chatMessages.filter((m) => {
+      if (cutoffMs > 0 && m.createdAtMs < cutoffMs) return false;
+      if (q && !m.body.toLowerCase().includes(q) && !m.authorName.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [chatMessages, chatRetentionDays, searchQuery]);
 
-  // Unified chronological chat stream (messages + WhatsApp-style poll bubbles)
-  const chatStream = useMemo<StreamItem[]>(() => {
-    const items: StreamItem[] = [
-      ...chatMessages.map((message) => ({
-        kind: 'message' as const,
-        id: message.id,
-        createdAtMs: message.createdAtMs,
-        message,
-      })),
-      ...polls.map((poll) => ({
-        kind: 'poll' as const,
-        id: poll.id,
-        createdAtMs: poll.createdAtMs,
-        poll,
-      })),
-    ];
-    return items.sort((a, b) => a.createdAtMs - b.createdAtMs);
-  }, [chatMessages, polls]);
+  const hiddenExpiredCount = useMemo(() => {
+    if (chatRetentionDays <= 0) return 0;
+    const cutoffMs = Date.now() - chatRetentionDays * 86400_000;
+    return chatMessages.filter((m) => m.createdAtMs < cutoffMs).length;
+  }, [chatMessages, chatRetentionDays]);
 
   const pinnedMessages = useMemo(
-    () =>
-      chatMessages
-        .filter((m) => m.pinned)
-        .sort((a, b) => b.createdAtMs - a.createdAtMs),
-    [chatMessages]
+    () => visibleMessages.filter((m) => m.pinned),
+    [visibleMessages]
   );
 
-  const activePinned =
-    pinnedMessages.length > 0
-      ? pinnedMessages[pinnedIdx % pinnedMessages.length]
-      : null;
+  // Combine messages and polls chronologically
+  const timeline = useMemo(() => {
+    const items: Array<
+      | { kind: 'msg'; id: string; ms: number; msg: ChatMessage }
+      | { kind: 'poll'; id: string; ms: number; poll: Poll }
+    > = [];
+    for (const m of visibleMessages) items.push({ kind: 'msg', id: `m-${m.id}`, ms: m.createdAtMs, msg: m });
+    for (const p of polls) items.push({ kind: 'poll', id: `p-${p.id}`, ms: p.createdAtMs, poll: p });
+    return items.sort((a, b) => a.ms - b.ms);
+  }, [visibleMessages, polls]);
 
-  function jumpToPinned() {
-    if (!activePinned) return;
-    const el = chatItemRefs.current[activePinned.id];
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      setHighlightedId(activePinned.id);
-      window.setTimeout(() => setHighlightedId(null), 1600);
-    }
-    if (pinnedMessages.length > 1) {
-      setPinnedIdx((i) => (i + 1) % pinnedMessages.length);
-    }
-  }
+  useEffect(() => {
+    feedEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [timeline.length]);
 
-  async function handlePostAnnouncement(e: FormEvent) {
-    e.preventDefault();
-    setAnnError('');
-    if (title.trim().length < 2) {
-      setAnnError('Announcement title must be at least 2 characters.');
-      return;
-    }
-    if (body.trim().length < 2) {
-      setAnnError('Announcement message cannot be empty.');
-      return;
-    }
-    setPosting(true);
-    try {
-      await onCreateAnnouncement({
-        title: title.trim(),
-        body: body.trim(),
-        category,
-        priority,
-        pinned,
-      });
-      setTitle('');
-      setBody('');
-      setPriority('normal');
-      setPinned(false);
-      setComposerOpen(false);
-    } catch (err) {
-      setAnnError(err instanceof Error ? err.message : 'Unable to post announcement.');
-    } finally {
-      setPosting(false);
-    }
-  }
+  const subjectMap = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
+  const slotsForBunkDate = useMemo(() => {
+    const dow = getScheduleDayOfWeek(bunkDate);
+    return slots.filter((s) => s.dayOfWeek === dow);
+  }, [slots, bunkDate]);
 
-  async function handleSendChat(e: FormEvent) {
+  async function handleSend(e: FormEvent) {
     e.preventDefault();
     const clean = chatText.trim();
-    if (!clean) return;
+    if (!clean || sending) return;
     setSending(true);
     try {
       await onSendChatMessage(clean);
       setChatText('');
+      playTap();
     } finally {
       setSending(false);
     }
   }
 
-  function applyMassBunkPreset() {
-    setPollQuestion('Mass bunk Friday 11:15 AM lecture?');
-    setPollOptions(['Yes — cancel class', 'No — attend regularly']);
-    setPollAllowMultiple(false);
-    if (canPostAnnouncements) {
-      setLinkEnabled(true);
-    }
-    setPollError('');
-  }
-
-  async function handleLaunchPoll(e: FormEvent) {
+  async function handleCreatePollSubmit(e: FormEvent) {
     e.preventDefault();
-    setPollError('');
-    const cleanQ = pollQuestion.trim();
-    const cleanOpts = pollOptions.map((o) => o.trim()).filter(Boolean);
-    if (cleanQ.length < 3) {
-      setPollError('Ask a question (at least 3 characters).');
-      return;
-    }
-    if (cleanOpts.length < 2) {
-      setPollError('Add at least 2 options.');
-      return;
-    }
+    const q = pollQuestion.trim();
+    const opts = pollOptions.map((o) => o.trim()).filter(Boolean);
+    if (q.length < 3 || opts.length < 2) return;
 
     let linkedMassBunk: LinkedMassBunkTarget | null = null;
-    if (canPostAnnouncements && linkEnabled) {
-      const targetSlot =
-        slotsOnLinkDate.find((s) => s.id === linkSlotId) || slotsOnLinkDate[0];
-      if (!targetSlot) {
-        setPollError('Pick a weekday date with scheduled classes to link auto-cancel.');
-        return;
+    if (isMassBunkPoll && bunkSlotId) {
+      const slot = slots.find((s) => s.id === bunkSlotId);
+      const sub = slot ? subjectMap.get(slot.subjectId) : null;
+      if (slot) {
+        const dow = getScheduleDayOfWeek(bunkDate);
+        linkedMassBunk = {
+          subjectId: slot.subjectId,
+          date: bunkDate,
+          slotId: slot.id,
+          label: `${sub?.name ?? 'Class'} · ${DAY_NAMES[dow] ?? ''} ${bunkDate} (${slot.startTime}–${slot.endTime})`,
+        };
       }
-      const sub = subjectMap.get(targetSlot.subjectId);
-      const dow = getScheduleDayOfWeek(linkDate);
-      linkedMassBunk = {
-        subjectId: targetSlot.subjectId,
-        date: linkDate,
-        slotId: targetSlot.id,
-        label: `${sub?.name ?? 'Class'} · ${DAY_NAMES[dow] ?? ''} ${linkDate} (${targetSlot.startTime}–${targetSlot.endTime})`,
-      };
     }
 
-    setCreatingPoll(true);
+    await onCreatePoll({ question: q, options: opts, allowMultiple: pollAllowMultiple, linkedMassBunk });
+    playDone(1);
+    setPollQuestion('');
+    setPollOptions(['', '']);
+    setPollAllowMultiple(false);
+    setIsMassBunkPoll(false);
+    setPollOpen(false);
+  }
+
+  async function handleCreateAnnouncementSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!onCreateAnnouncement || annTitle.trim().length < 2 || annBody.trim().length < 2) return;
+    setAnnSubmitting(true);
     try {
-      await onCreatePoll({
-        question: cleanQ,
-        options: cleanOpts.slice(0, 6),
-        allowMultiple: pollAllowMultiple,
-        linkedMassBunk,
+      await onCreateAnnouncement({
+        title: annTitle.trim(),
+        body: annBody.trim(),
+        category: annCategory,
+        priority: annPriority,
+        pinned: annPinned,
       });
-      setPollQuestion('');
-      setPollOptions(['', '']);
-      setPollAllowMultiple(true);
-      setLinkEnabled(false);
-      setPollSheetOpen(false);
-    } catch (err) {
-      setPollError(err instanceof Error ? err.message : 'Unable to send poll.');
+      setAnnTitle('');
+      setAnnBody('');
+      setAnnPriority('normal');
+      setAnnPinned(false);
+      setAnnOpen(false);
+      playDone(2);
     } finally {
-      setCreatingPoll(false);
+      setAnnSubmitting(false);
     }
   }
 
-  function handleOptionToggle(poll: Poll, idx: number, currentSelected: number[]) {
-    if (poll.closed) return;
-    if (poll.allowMultiple) {
-      const next = currentSelected.includes(idx)
-        ? currentSelected.filter((i) => i !== idx)
-        : [...currentSelected, idx].sort((a, b) => a - b);
-      onVotePoll(poll, next);
-    } else {
-      const next = currentSelected.includes(idx) ? [] : [idx];
-      onVotePoll(poll, next);
-    }
-  }
-
-  return (
-    <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div>
-          <h1
-            className="text-3xl sm:text-4xl font-normal italic text-[#F7F4EF] tracking-tight leading-tight"
-            style={{ fontFamily: 'var(--font-editorial)' }}
-          >
-            Class Chat &amp; Notices.
-          </h1>
-          <p className="text-xs sm:text-sm text-[#9398AC] mt-1">
-            Live class discussion with inline polls and pinned updates — official notices sit beside it.
+  const chatPane = (
+    <section className="f-card flex flex-col flex-1 min-h-0 h-full !p-0 overflow-hidden">
+      {/* Chat Header */}
+      <header
+        className="px-4 py-3 flex items-center justify-between gap-2 shrink-0"
+        style={{ borderBottom: '1px solid var(--line)', background: 'var(--card)' }}
+      >
+        <div className="min-w-0">
+          <h2 className="text-[20px] font-bold leading-none truncate" style={{ fontFamily: 'var(--num)', color: 'var(--ink)' }}>
+            {groupTitle}
+          </h2>
+          <p className="text-[12px] mt-1 flex items-center gap-1.5 flex-wrap" style={{ color: 'var(--mute)' }}>
+            {memberCount ? <span>{memberCount} members ·</span> : null}
+            <Clock className="w-3 h-3" style={{ color: 'var(--sun)' }} />
+            <span>{formatRetentionLabel(chatRetentionDays)}</span>
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onToggleBrowserNotif}
-          className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-xl border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            browserNotifEnabled
-              ? 'bg-[#4CC9B8]/15 border-[#4CC9B8]/40 text-[#4CC9B8]'
-              : 'bg-white/[0.05] border-white/[0.1] text-[#CFD2DF] hover:text-[#F7F4EF]'
-          }`}
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {showRetentionAdmin && onUpdateChatRetention && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setRetentionMenuOpen((v) => !v)}
+                className="f-btn !min-h-[34px] !px-2.5 text-[12px]"
+                title="Disappearing messages duration"
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>{chatRetentionDays > 0 ? `${chatRetentionDays}d` : 'Off'}</span>
+              </button>
+              {retentionMenuOpen && (
+                <div
+                  className="absolute right-0 mt-1.5 p-2 rounded-2xl shadow-2xl z-30 w-[210px] space-y-1.5"
+                  style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
+                >
+                  <p className="text-[11px] font-semibold px-1.5" style={{ color: 'var(--mute)' }}>
+                    Keep chat messages for
+                  </p>
+                  <div className="grid grid-cols-3 gap-1">
+                    {RETENTION_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.days}
+                        type="button"
+                        onClick={async () => {
+                          playTap();
+                          await onUpdateChatRetention(opt.days);
+                          setRetentionMenuOpen(false);
+                        }}
+                        className="min-h-[32px] rounded-xl text-[12px] font-semibold cursor-pointer"
+                        style={
+                          chatRetentionDays === opt.days
+                            ? { background: 'var(--grad)', color: 'var(--on)' }
+                            : { background: 'var(--well)', color: 'var(--ink)' }
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setSearchOpen((v) => !v)}
+            aria-label="Search chat"
+            className="f-ic !w-9 !h-9"
+          >
+            <Search className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleBrowserNotif}
+            aria-label={browserNotifEnabled ? 'Mute notifications' : 'Enable notifications'}
+            className="f-ic !w-9 !h-9"
+            style={browserNotifEnabled ? { color: 'var(--sun)' } : undefined}
+          >
+            {browserNotifEnabled ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
+          </button>
+        </div>
+      </header>
+
+      {/* Search Bar */}
+      {searchOpen && (
+        <div className="px-4 py-2 flex items-center gap-2 shrink-0" style={{ borderBottom: '1px solid var(--line)', background: 'var(--well)' }}>
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search messages…"
+            autoFocus
+            className="f-input !py-1.5 text-[13px]"
+            style={{ background: 'var(--card)' }}
+          />
+          <button
+            type="button"
+            onClick={() => {
+              setSearchQuery('');
+              setSearchOpen(false);
+            }}
+            className="f-ic !w-8 !h-8"
+            aria-label="Close search"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Pinned message strip */}
+      {pinnedMessages.length > 0 && (
+        <div
+          className="px-4 py-2 flex items-center gap-2 text-[12.5px] shrink-0"
+          style={{ borderBottom: '1px solid var(--line)', background: 'color-mix(in srgb, var(--sun) 9%, var(--card))' }}
         >
-          <Bell className="w-3.5 h-3.5" aria-hidden="true" />
-          {browserNotifEnabled ? 'Alerts On' : 'Enable Alerts'}
-        </button>
+          <Pin className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--sun)' }} />
+          <span className="truncate flex-1" style={{ color: 'var(--ink)' }}>
+            <strong>{pinnedMessages[0].authorName}:</strong> {pinnedMessages[0].body}
+          </span>
+        </div>
+      )}
+
+      {/* Messages & Polls Stream */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-3.5 sm:px-5 py-4 space-y-3" style={{ background: 'var(--bg)' }}>
+        {hiddenExpiredCount > 0 && (
+          <p className="text-center text-[11.5px] py-1" style={{ color: 'var(--mute)' }}>
+            {hiddenExpiredCount} older message{hiddenExpiredCount === 1 ? '' : 's'} hidden (older than {chatRetentionDays}d)
+          </p>
+        )}
+
+        {timeline.length === 0 ? (
+          <div className="h-full flex flex-col items-center justify-center text-center py-12 px-4">
+            <MessageCircle className="w-9 h-9 mb-2 opacity-40" style={{ color: 'var(--mute)' }} />
+            <p className="text-[14px] font-medium" style={{ color: 'var(--ink)' }}>No messages yet</p>
+            <p className="text-[12.5px] mt-0.5" style={{ color: 'var(--mute)' }}>
+              Start a class conversation or create a poll below.
+            </p>
+          </div>
+        ) : (
+          timeline.map((item) => {
+            if (item.kind === 'poll') {
+              const { poll } = item;
+              const votesForPoll = pollVotes.filter((v) => v.pollId === poll.id);
+              const myVote = votesForPoll.find((v) => v.userId === currentUserId);
+              const myIndexes = myVote?.selectedIndexes ?? [];
+              const { counts, totalVoters } = tallyPollVotes(poll, votesForPoll);
+              const canManagePoll = canDeleteAny || poll.authorId === currentUserId;
+              const massBunkEval = poll.linkedMassBunk
+                ? evaluateMassBunkPoll(poll, votesForPoll)
+                : null;
+
+              return (
+                <div
+                  key={item.id}
+                  className="mx-auto max-w-[460px] rounded-2xl p-4 space-y-2.5"
+                  style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--sun)' }}>
+                        {poll.linkedMassBunk ? 'Mass bunk poll' : 'Poll'} · {poll.authorName}
+                      </span>
+                      <p className="text-[14.5px] font-semibold mt-0.5 leading-snug" style={{ color: 'var(--ink)' }}>
+                        {poll.question}
+                      </p>
+                      {poll.linkedMassBunk && (
+                        <p className="text-[11.5px] mt-0.5" style={{ color: 'var(--mute)' }}>
+                          {poll.linkedMassBunk.label}
+                        </p>
+                      )}
+                    </div>
+                    {poll.closed && (
+                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full shrink-0" style={{ background: 'var(--well)', color: 'var(--mute)' }}>
+                        Closed
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {poll.options.map((opt, idx) => {
+                      const count = counts[idx] ?? 0;
+                      const pct = totalVoters > 0 ? Math.round((count / totalVoters) * 100) : 0;
+                      const selected = myIndexes.includes(idx);
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          disabled={poll.closed}
+                          onClick={() => {
+                            const next = poll.allowMultiple
+                              ? selected
+                                ? myIndexes.filter((x) => x !== idx)
+                                : [...myIndexes, idx]
+                              : [idx];
+                            void onVotePoll(poll, next);
+                          }}
+                          className="w-full relative overflow-hidden rounded-xl px-3 py-2 text-left text-[13px] font-medium cursor-pointer disabled:cursor-default"
+                          style={{
+                            background: 'var(--well)',
+                            border: selected ? '1px solid var(--sun)' : '1px solid var(--line)',
+                            color: 'var(--ink)',
+                          }}
+                        >
+                          <span
+                            className="absolute inset-y-0 left-0 opacity-20 transition-all"
+                            style={{ width: `${pct}%`, background: 'var(--sun)' }}
+                          />
+                          <span className="relative flex items-center justify-between gap-2">
+                            <span>{opt}</span>
+                            <span className="text-[11.5px] tabular-nums" style={{ color: 'var(--mute)' }}>
+                              {count} ({pct}%)
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11.5px]" style={{ color: 'var(--mute)' }}>
+                    <span>{totalVoters} vote{totalVoters === 1 ? '' : 's'}</span>
+                    <div className="flex items-center gap-1.5">
+                      {canPostAnnouncements && poll.linkedMassBunk && !poll.appliedCancellationId && massBunkEval?.shouldCancel && (
+                        <button
+                          type="button"
+                          onClick={() => void onCloseAndApplyMassBunk(poll)}
+                          className="f-btn f-btn-hot !min-h-[28px] !px-2.5 text-[11px]"
+                        >
+                          <Ban className="w-3 h-3" /> Apply Bunk
+                        </button>
+                      )}
+                      {canManagePoll && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void onTogglePollClosed(poll.id, !poll.closed)}
+                            className="f-btn !min-h-[28px] !px-2.5 text-[11px]"
+                          >
+                            {poll.closed ? <Unlock className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
+                            {poll.closed ? 'Reopen' : 'Close'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void onDeletePoll(poll.id)}
+                            aria-label="Delete poll"
+                            className="p-1.5 rounded-lg cursor-pointer"
+                            style={{ color: '#ff8ea0' }}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
+            const { msg } = item;
+            const isMine = msg.authorId === currentUserId;
+            const canDeleteThis = canDeleteAny || isMine;
+
+            return (
+              <div key={item.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
+                <div
+                  className="max-w-[85%] sm:max-w-[74%] rounded-2xl px-3.5 py-2.5 space-y-1"
+                  style={
+                    isMine
+                      ? { background: 'var(--grad)', color: 'var(--on)' }
+                      : { background: 'var(--card)', color: 'var(--ink)', border: '1px solid var(--line)' }
+                  }
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <span
+                      className="text-[11.5px] font-bold flex items-center gap-1.5"
+                      style={{ color: isMine ? 'inherit' : 'var(--sun)', opacity: isMine ? 0.85 : 1 }}
+                    >
+                      {msg.authorName}
+                      {msg.authorRole !== 'student' && (
+                        <span
+                          className="text-[9.5px] uppercase tracking-wider px-1.5 py-0.2 rounded-full"
+                          style={{ background: 'rgba(0,0,0,0.18)' }}
+                        >
+                          {msg.authorRole}
+                        </span>
+                      )}
+                    </span>
+
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {canDeleteAny && (
+                        <button
+                          type="button"
+                          onClick={() => void onTogglePinChatMessage(msg.id, !msg.pinned)}
+                          aria-label={msg.pinned ? 'Unpin message' : 'Pin message'}
+                          className="p-1 rounded-md opacity-70 hover:opacity-100 cursor-pointer"
+                        >
+                          {msg.pinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+                        </button>
+                      )}
+                      {canDeleteThis && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteChatMessage(msg.id)}
+                          aria-label="Delete message"
+                          title="Delete message"
+                          className="p-1 rounded-md opacity-75 hover:opacity-100 cursor-pointer"
+                          style={{ color: isMine ? 'inherit' : '#ff8ea0' }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <p className="text-[14px] leading-relaxed whitespace-pre-wrap break-words">{msg.body}</p>
+
+                  <p className="text-[10px] text-right opacity-70 tabular-nums">
+                    {msg.pinned ? 'Pinned · ' : ''}
+                    {formatClockTime(msg.createdAtMs)}
+                  </p>
+                </div>
+              </div>
+            );
+          })
+        )}
+        <div ref={feedEndRef} />
       </div>
 
-      {/* Main Column: Live Class Chat (8 cols) | Side Column: Official Notice Board (4 cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <section className="lg:col-span-8 glass-panel rounded-3xl flex flex-col h-[calc(100vh-285px)] min-h-[460px] max-h-[680px] overflow-hidden relative">
-          <div className="px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
-            <div>
-              <h2 className="text-base font-semibold text-[#F7F4EF]">Class Chat</h2>
-              <p className="text-[11px] text-[#9398AC]">
-                Messages, pinned updates &amp; live polls in one stream
-              </p>
-            </div>
-            <span className="text-[11px] font-mono text-[#4CC9B8] tabular-nums">
-              {polls.filter((p) => !p.closed).length > 0
-                ? `${polls.filter((p) => !p.closed).length} active poll${polls.filter((p) => !p.closed).length === 1 ? '' : 's'}`
-                : `${chatMessages.length} msgs`}
-            </span>
-          </div>
+      {/* Composer */}
+      <form
+        onSubmit={handleSend}
+        className="p-3 flex items-center gap-2 shrink-0"
+        style={{ borderTop: '1px solid var(--line)', background: 'var(--card)' }}
+      >
+        <button
+          type="button"
+          onClick={() => setPollOpen(true)}
+          aria-label="Create poll"
+          title="Create poll"
+          className="f-ic shrink-0"
+        >
+          <BarChart2 className="w-4 h-4" />
+        </button>
+        <input
+          type="text"
+          value={chatText}
+          onChange={(e) => setChatText(e.target.value)}
+          placeholder="Message the class…"
+          maxLength={1000}
+          className="f-input rounded-full px-4"
+        />
+        <button
+          type="submit"
+          disabled={!chatText.trim() || sending}
+          aria-label="Send message"
+          className="f-ic shrink-0 disabled:opacity-40"
+          style={{ background: 'var(--grad)', color: 'var(--on)' }}
+        >
+          <Send className="w-4 h-4" />
+        </button>
+      </form>
+    </section>
+  );
 
-          {/* WhatsApp/Telegram-style Pinned Comment Banner */}
-          <AnimatePresence>
-            {activePinned && (
-              <motion.div
-                key={`pinned-${activePinned.id}`}
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-                exit={{ opacity: 0, height: 0 }}
-                className="shrink-0 bg-[#F2A65A]/[0.1] border-b border-[#F2A65A]/25 px-4 py-2.5 flex items-center justify-between gap-2.5"
-              >
+  const announcementsPane = (
+    <section className="f-card flex flex-col flex-1 min-h-0 h-full !p-0 overflow-hidden">
+      <header
+        className="px-4 py-3 flex items-center justify-between gap-2 shrink-0"
+        style={{ borderBottom: '1px solid var(--line)', background: 'var(--card)' }}
+      >
+        <div>
+          <h2 className="text-[20px] font-bold leading-none flex items-center gap-2" style={{ fontFamily: 'var(--num)', color: 'var(--ink)' }}>
+            <Megaphone className="w-4.5 h-4.5" style={{ color: 'var(--sun)' }} />
+            Announcements
+          </h2>
+          <p className="text-[12px] mt-1" style={{ color: 'var(--mute)' }}>
+            Official updates from CR &amp; Admin
+          </p>
+        </div>
+
+        {canPostAnnouncements && onCreateAnnouncement && (
+          <button
+            type="button"
+            onClick={() => setAnnOpen((v) => !v)}
+            className="f-btn f-btn-hot !min-h-[34px] !px-3 text-[12.5px]"
+          >
+            {annOpen ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+            {annOpen ? 'Close' : 'Post'}
+          </button>
+        )}
+      </header>
+
+      <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3" style={{ background: 'var(--bg)' }}>
+        {annOpen && canPostAnnouncements && onCreateAnnouncement && (
+          <form
+            onSubmit={handleCreateAnnouncementSubmit}
+            className="rounded-2xl p-3.5 space-y-2.5"
+            style={{ background: 'var(--card)', border: '1px solid var(--line)' }}
+          >
+            <input
+              type="text"
+              value={annTitle}
+              onChange={(e) => setAnnTitle(e.target.value)}
+              placeholder="Headline"
+              required
+              className="f-input"
+            />
+            <textarea
+              rows={3}
+              value={annBody}
+              onChange={(e) => setAnnBody(e.target.value)}
+              placeholder="Details for the whole class…"
+              required
+              className="f-input resize-none"
+            />
+            <div className="flex flex-wrap gap-1.5">
+              {ANN_CATEGORIES.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setAnnCategory(c)}
+                  className="f-btn !min-h-[28px] !px-2.5 text-[11px]"
+                  style={annCategory === c ? { background: 'var(--grad)', color: 'var(--on)' } : undefined}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={jumpToPinned}
-                  className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                  onClick={() => setAnnPriority((p) => (p === 'urgent' ? 'normal' : 'urgent'))}
+                  className="f-btn !min-h-[30px] !px-2.5 text-[11.5px]"
+                  style={annPriority === 'urgent' ? { background: 'rgba(242,130,152,0.2)', color: '#ffb8c6' } : undefined}
                 >
-                  <span className="w-7 h-7 rounded-xl bg-[#F2A65A]/20 text-[#F2A65A] flex items-center justify-center shrink-0">
-                    <Pin className="w-3.5 h-3.5" aria-hidden="true" />
+                  {annPriority === 'urgent' ? 'Urgent' : 'Normal'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnnPinned((p) => !p)}
+                  className="f-btn !min-h-[30px] !px-2.5 text-[11.5px]"
+                  style={annPinned ? { color: 'var(--sun)' } : undefined}
+                >
+                  <Pin className="w-3 h-3" /> {annPinned ? 'Pinned' : 'Pin'}
+                </button>
+              </div>
+              <button type="submit" disabled={annSubmitting} className="f-btn f-btn-hot !min-h-[32px] !px-3.5 text-[12px]">
+                {annSubmitting ? 'Posting…' : 'Publish'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {announcements.length === 0 ? (
+          <div className="text-center py-12 px-4">
+            <Megaphone className="w-8 h-8 mx-auto mb-2 opacity-40" style={{ color: 'var(--mute)' }} />
+            <p className="text-[13.5px]" style={{ color: 'var(--mute)' }}>No announcements yet.</p>
+          </div>
+        ) : (
+          announcements.map((ann) => (
+            <article
+              key={ann.id}
+              className="rounded-2xl p-3.5 space-y-1.5"
+              style={{
+                background: 'var(--card)',
+                border: ann.priority === 'urgent'
+                  ? '1px solid rgba(242, 130, 152, 0.4)'
+                  : '1px solid var(--line)',
+              }}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {ann.pinned && <Pin className="w-3.5 h-3.5" style={{ color: 'var(--sun)' }} />}
+                  <span
+                    className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full"
+                    style={
+                      ann.priority === 'urgent'
+                        ? { background: 'rgba(242,130,152,0.18)', color: '#ffb8c6' }
+                        : { background: 'var(--well)', color: 'var(--mute)' }
+                    }
+                  >
+                    {ann.priority === 'urgent' ? 'Urgent' : ann.category}
                   </span>
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#F2A65A]">
-                      Pinned by CR / Admin
-                      {pinnedMessages.length > 1
-                        ? ` · ${(pinnedIdx % pinnedMessages.length) + 1}/${pinnedMessages.length}`
-                        : ''}
-                    </p>
-                    <p className="text-xs text-[#F7F4EF] truncate">
-                      <span className="font-medium text-[#CFD2DF]">{activePinned.authorName}:</span>{' '}
-                      {activePinned.body}
-                    </p>
+                </div>
+                {canPostAnnouncements && (
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {onTogglePinAnnouncement && (
+                      <button
+                        type="button"
+                        onClick={() => onTogglePinAnnouncement(ann.id, !ann.pinned)}
+                        className="p-1 rounded-md cursor-pointer"
+                        style={{ color: ann.pinned ? 'var(--sun)' : 'var(--mute)' }}
+                        aria-label="Pin announcement"
+                      >
+                        <Pin className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {onDeleteAnnouncement && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteAnnouncement(ann.id)}
+                        className="p-1 rounded-md cursor-pointer"
+                        style={{ color: '#ff8ea0' }}
+                        aria-label="Delete announcement"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
+                )}
+              </div>
+
+              <h3 className="text-[14.5px] font-semibold leading-snug" style={{ color: 'var(--ink)' }}>
+                {ann.title}
+              </h3>
+              <p className="text-[13px] leading-relaxed whitespace-pre-wrap" style={{ color: 'var(--mute)' }}>
+                {ann.body}
+              </p>
+              <p className="text-[11px] pt-0.5" style={{ color: 'var(--mute)' }}>
+                {ann.authorName} · {formatRelative(ann.createdAtMs)}
+              </p>
+            </article>
+          ))
+        )}
+      </div>
+    </section>
+  );
+
+  return (
+    <div className="flex flex-col flex-1 min-h-0 h-full gap-2.5">
+      {/* Mobile-only top switcher: Chat | Announcements */}
+      <div className="md:hidden shrink-0">
+        <div className="f-seg w-full" role="tablist" aria-label="Chat sections">
+          <button
+            type="button"
+            role="tab"
+            aria-pressed={mobileTab === 'chat'}
+            onClick={() => {
+              playTap();
+              setMobileTab('chat');
+            }}
+            className="flex-1 flex items-center justify-center gap-1.5"
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+            Chat
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-pressed={mobileTab === 'announcements'}
+            onClick={() => {
+              playTap();
+              setMobileTab('announcements');
+            }}
+            className="flex-1 flex items-center justify-center gap-1.5"
+          >
+            <Megaphone className="w-3.5 h-3.5" />
+            Announcements
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile: single active pane */}
+      <div className="md:hidden flex-1 min-h-0 flex flex-col">
+        {mobileTab === 'chat' ? chatPane : announcementsPane}
+      </div>
+
+      {/* Desktop: side-by-side Chat + Announcements */}
+      <div className="hidden md:grid md:grid-cols-12 gap-3.5 flex-1 min-h-0">
+        <div className="md:col-span-7 lg:col-span-8 flex flex-col min-h-0 h-full">{chatPane}</div>
+        <div className="md:col-span-5 lg:col-span-4 flex flex-col min-h-0 h-full">{announcementsPane}</div>
+      </div>
+
+      {/* Poll Composer Modal */}
+      <AnimatePresence>
+        {pollOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+            onClick={() => setPollOpen(false)}
+          >
+            <motion.form
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleCreatePollSubmit}
+              className="w-full max-w-md rounded-[24px] p-5 space-y-3.5"
+              style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-[22px] font-bold" style={{ fontFamily: 'var(--num)' }}>Create poll</h3>
+                <button type="button" onClick={() => setPollOpen(false)} className="f-ic !w-9 !h-9" aria-label="Close">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <input
+                type="text"
+                value={pollQuestion}
+                onChange={(e) => setPollQuestion(e.target.value)}
+                placeholder="Ask a question…"
+                required
+                className="f-input"
+              />
+
+              <div className="space-y-2">
+                {pollOptions.map((opt, idx) => (
+                  <div key={idx} className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={opt}
+                      onChange={(e) => {
+                        const next = [...pollOptions];
+                        next[idx] = e.target.value;
+                        setPollOptions(next);
+                      }}
+                      placeholder={`Option ${idx + 1}`}
+                      required={idx < 2}
+                      className="f-input"
+                    />
+                    {pollOptions.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() => setPollOptions(pollOptions.filter((_, i) => i !== idx))}
+                        className="f-ic !w-10 !h-10 shrink-0"
+                        aria-label="Remove option"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {pollOptions.length < 6 && (
+                  <button
+                    type="button"
+                    onClick={() => setPollOptions([...pollOptions, ''])}
+                    className="f-btn !min-h-[34px] !px-3 text-[12px]"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add option
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPollAllowMultiple((v) => !v)}
+                  className="f-btn !min-h-[32px] !px-3 text-[12px]"
+                  style={pollAllowMultiple ? { background: 'var(--grad)', color: 'var(--on)' } : undefined}
+                >
+                  Allow multiple
                 </button>
                 {canPostAnnouncements && (
                   <button
                     type="button"
-                    onClick={() => onTogglePinChatMessage(activePinned.id, false)}
-                    aria-label="Unpin comment"
-                    title="Unpin comment"
-                    className="p-1.5 rounded-lg text-[#F2A65A] hover:bg-[#F2A65A]/20 cursor-pointer shrink-0"
+                    onClick={() => setIsMassBunkPoll((v) => !v)}
+                    className="f-btn !min-h-[32px] !px-3 text-[12px]"
+                    style={isMassBunkPoll ? { background: 'rgba(242,166,90,0.2)', color: 'var(--sun)' } : undefined}
                   >
-                    <PinOff className="w-3.5 h-3.5" />
+                    Link Mass Bunk
                   </button>
                 )}
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Unified Stream: Messages + Inline Poll Bubbles */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
-            {chatStream.length === 0 ? (
-              <p className="text-center text-sm text-[#8B90A3] py-12">
-                No messages or polls yet. Say hi or drop a quick poll below!
-              </p>
-            ) : (
-              chatStream.map((entry) => {
-                if (entry.kind === 'message') {
-                  const msg = entry.message;
-                  const isOwn = msg.authorId === currentUserId;
-                  const canDelete = isOwn || canPostAnnouncements;
-                  const isHighlighted = highlightedId === msg.id;
-
-                  return (
-                    <div
-                      key={msg.id}
-                      ref={(el) => {
-                        chatItemRefs.current[msg.id] = el;
-                      }}
-                      className={`flex flex-col transition-all duration-500 rounded-2xl ${
-                        isOwn ? 'items-end' : 'items-start'
-                      } ${isHighlighted ? 'ring-2 ring-[#F2A65A]/70 bg-[#F2A65A]/[0.08] p-1.5 -m-1.5' : ''}`}
-                    >
-                      <div className="flex items-center flex-wrap gap-1.5 text-[11px] text-[#8B90A3] mb-1 px-0.5">
-                        <span className="font-medium text-[#CFD2DF]">{msg.authorName}</span>
-                        {msg.authorRole !== 'student' && (
-                          <span className="text-[#4CC9B8] font-semibold">
-                            · {msg.authorRole.toUpperCase()}
-                          </span>
-                        )}
-                        {msg.pinned && (
-                          <span className="inline-flex items-center gap-0.5 text-[#F2A65A] font-medium">
-                            <Pin className="w-2.5 h-2.5" aria-hidden="true" />
-                            Pinned
-                          </span>
-                        )}
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums">
-                          {formatRelativeTime(msg.createdAtMs)}
-                        </span>
-
-                        {canPostAnnouncements && (
-                          <button
-                            type="button"
-                            onClick={() => onTogglePinChatMessage(msg.id, !msg.pinned)}
-                            aria-label={msg.pinned ? 'Unpin message' : 'Pin message'}
-                            title={msg.pinned ? 'Unpin message' : 'Pin message (CR/Admin)'}
-                            className={`ml-0.5 p-0.5 rounded transition-colors cursor-pointer ${
-                              msg.pinned
-                                ? 'text-[#F2A65A] hover:text-[#F5B777]'
-                                : 'text-[#8B90A3] hover:text-[#F2A65A]'
-                            }`}
-                          >
-                            {msg.pinned ? (
-                              <PinOff className="w-3 h-3" />
-                            ) : (
-                              <Pin className="w-3 h-3" />
-                            )}
-                          </button>
-                        )}
-                        {canDelete && (
-                          <button
-                            type="button"
-                            onClick={() => onDeleteChatMessage(msg.id)}
-                            aria-label="Delete message"
-                            className="p-0.5 text-[#8B90A3] hover:text-[#F87171] cursor-pointer"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                      <p
-                        className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed break-words ${
-                          isOwn
-                            ? 'bg-[#4CC9B8] text-[#071312] font-medium rounded-tr-md'
-                            : msg.pinned
-                            ? 'bg-[#F2A65A]/[0.12] border border-[#F2A65A]/35 text-[#F7F4EF] rounded-tl-md'
-                            : 'bg-white/[0.07] border border-white/[0.08] text-[#F7F4EF] rounded-tl-md'
-                        }`}
-                      >
-                        {msg.body}
-                      </p>
-                    </div>
-                  );
-                }
-
-                // Inline WhatsApp-style Poll Bubble
-                const poll = entry.poll;
-                const isOwnPoll = poll.authorId === currentUserId;
-                const tally = tallyPollVotes(poll, pollVotes);
-                const mbEval = evaluateMassBunkPoll(poll, pollVotes);
-                const myVote = pollVotes.find(
-                  (v) => v.pollId === poll.id && v.userId === currentUserId
-                );
-                const mySelected = myVote?.selectedIndexes ?? [];
-                const canControl = canPostAnnouncements || isOwnPoll;
-
-                return (
-                  <div
-                    key={poll.id}
-                    className={`flex flex-col ${isOwnPoll ? 'items-end' : 'items-start'}`}
-                  >
-                    <div className="flex items-center gap-1.5 text-[11px] text-[#8B90A3] mb-1 px-0.5">
-                      <span className="inline-flex items-center gap-1 text-[#A892F2] font-semibold">
-                        <BarChart2 className="w-3 h-3" aria-hidden="true" />
-                        Poll
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-medium text-[#CFD2DF]">{poll.authorName}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">
-                        {formatRelativeTime(poll.createdAtMs)}
-                      </span>
-                    </div>
-
-                    <article className="w-full max-w-[460px] rounded-2xl bg-[#141928]/95 border border-[#A892F2]/28 p-4 space-y-2.5 shadow-[0_12px_28px_-14px_rgba(0,0,0,0.7)]">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <h3 className="text-sm font-semibold text-[#F7F4EF] leading-snug">
-                            {poll.question}
-                          </h3>
-                          <p className="text-[11px] text-[#9398AC] mt-0.5">
-                            {poll.closed ? (
-                              <span className="text-[#F28298] font-medium">Closed</span>
-                            ) : poll.allowMultiple ? (
-                              'Select one or more'
-                            ) : (
-                              'Select one'
-                            )}
-                            {' · '}
-                            <span className="tabular-nums">
-                              {tally.totalVoters} vote{tally.totalVoters === 1 ? '' : 's'}
-                            </span>
-                          </p>
-                          {poll.linkedMassBunk && (
-                            <p className="text-[11px] text-[#F2A65A] mt-1 inline-flex items-center gap-1">
-                              <Ban className="w-3 h-3 shrink-0" aria-hidden="true" />
-                              <span className="truncate">{poll.linkedMassBunk.label}</span>
-                              {poll.appliedCancellationId && (
-                                <span className="text-[#5AD39A] shrink-0">· Mass Bunk Logged</span>
-                              )}
-                            </p>
-                          )}
-                        </div>
-                        {canControl && (
-                          <div className="flex items-center gap-0.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => onTogglePollClosed(poll.id, !poll.closed)}
-                              aria-label={poll.closed ? 'Reopen poll' : 'Close poll'}
-                              className="p-1 text-[#8B90A3] hover:text-[#F7F4EF] rounded-lg cursor-pointer"
-                            >
-                              {poll.closed ? (
-                                <Unlock className="w-3.5 h-3.5" />
-                              ) : (
-                                <Lock className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDeletePoll(poll.id)}
-                              aria-label={`Delete poll ${poll.question}`}
-                              className="p-1 text-[#8B90A3] hover:text-[#F87171] rounded-lg cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="space-y-1.5">
-                        {poll.options.map((opt, idx) => {
-                          const selected = mySelected.includes(idx);
-                          const pct = tally.percentages[idx] ?? 0;
-                          const count = tally.counts[idx] ?? 0;
-                          return (
-                            <button
-                              key={idx}
-                              type="button"
-                              disabled={poll.closed}
-                              onClick={() => handleOptionToggle(poll, idx, mySelected)}
-                              className={`relative w-full text-left rounded-xl px-3 py-2 overflow-hidden transition-colors cursor-pointer disabled:cursor-default border ${
-                                selected
-                                  ? 'border-[#4CC9B8]/70 bg-[#4CC9B8]/10'
-                                  : 'border-white/[0.08] bg-[#0B0D16]/70 hover:border-[#4CC9B8]/40'
-                              }`}
-                            >
-                              <div
-                                aria-hidden="true"
-                                className={`absolute inset-y-0 left-0 transition-all duration-300 ${
-                                  selected ? 'bg-[#4CC9B8]/25' : 'bg-white/[0.07]'
-                                }`}
-                                style={{ width: `${pct}%` }}
-                              />
-                              <div className="relative z-10 flex items-center justify-between gap-2 text-xs">
-                                <span className="flex items-center gap-2 min-w-0">
-                                  <span
-                                    className={`w-4 h-4 flex items-center justify-center border shrink-0 ${
-                                      poll.allowMultiple ? 'rounded-md' : 'rounded-full'
-                                    } ${
-                                      selected
-                                        ? 'bg-[#4CC9B8] border-[#4CC9B8] text-[#071312]'
-                                        : 'border-[#6E7B84]'
-                                    }`}
-                                  >
-                                    {selected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                                  </span>
-                                  <span className="text-[#F7F4EF] font-medium truncate">
-                                    {opt}
-                                  </span>
-                                </span>
-                                <span className="font-mono tabular-nums text-[#CFD2DF] shrink-0 text-[11px]">
-                                  {count} · {pct}%
-                                </span>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {canPostAnnouncements && mbEval.canApply && poll.linkedMassBunk && (
-                        <div className="pt-2 border-t border-white/[0.08] flex items-center justify-between gap-2">
-                          <span className="text-[11px] text-[#F2A65A]">
-                            Leads {mbEval.yesVotes}–{mbEval.nextHighest}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => onCloseAndApplyMassBunk(poll)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-[#F2A65A] text-[#17110A] rounded-lg hover:bg-[#F5B777] cursor-pointer"
-                          >
-                            <Ban className="w-3 h-3" />
-                            Mark Mass Bunk
-                          </button>
-                        </div>
-                      )}
-                    </article>
-                  </div>
-                );
-              })
-            )}
-          </div>
-
-          {/* WhatsApp-style Inline Poll Composer Sheet right above input bar */}
-          <AnimatePresence>
-            {pollSheetOpen && (
-              <motion.form
-                key="chat-poll-sheet"
-                initial={{ opacity: 0, y: 18 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 14 }}
-                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                onSubmit={handleLaunchPoll}
-                className="shrink-0 border-t border-[#A892F2]/30 bg-[#0E1220]/96 backdrop-blur-xl p-4 space-y-2.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[#F7F4EF] inline-flex items-center gap-1.5">
-                    <BarChart2 className="w-3.5 h-3.5 text-[#A892F2]" />
-                    New Poll in Chat
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={applyMassBunkPreset}
-                      className="text-[11px] font-medium text-[#F2A65A] hover:underline cursor-pointer"
-                    >
-                      Mass Bunk Preset
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPollSheetOpen(false)}
-                      aria-label="Close poll composer"
-                      className="p-1 text-[#9398AC] hover:text-[#F7F4EF] rounded-lg cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                <input
-                  type="text"
-                  value={pollQuestion}
-                  onChange={(e) => setPollQuestion(e.target.value)}
-                  maxLength={240}
-                  required
-                  placeholder="Ask a question..."
-                  className="w-full px-3 py-1.5 text-xs border border-white/[0.1] rounded-xl bg-[#0B0D16]/85 text-[#F7F4EF] placeholder:text-[#8B90A3] focus:outline-none focus:border-[#A892F2]"
-                />
-
-                <div className="space-y-1.5 max-h-32 overflow-y-auto pr-0.5">
-                  {pollOptions.map((opt, idx) => (
-                    <div key={idx} className="flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        value={opt}
-                        onChange={(e) =>
-                          setPollOptions((prev) =>
-                            prev.map((o, i) => (i === idx ? e.target.value : o))
-                          )
-                        }
-                        maxLength={100}
-                        placeholder={`Option ${idx + 1}`}
-                        aria-label={`Poll option ${idx + 1}`}
-                        className="flex-1 min-w-0 px-2.5 py-1.5 text-xs border border-white/[0.1] rounded-xl bg-[#0B0D16]/85 text-[#F7F4EF] placeholder:text-[#8B90A3]"
-                      />
-                      {pollOptions.length > 2 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPollOptions((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          aria-label={`Remove option ${idx + 1}`}
-                          className="p-1 text-[#8B90A3] hover:text-[#F87171] cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  {pollOptions.length < 6 ? (
-                    <button
-                      type="button"
-                      onClick={() => setPollOptions((prev) => [...prev, ''])}
-                      className="inline-flex items-center gap-1 font-medium text-[#4CC9B8] hover:underline cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      Add option
-                    </button>
-                  ) : (
-                    <span />
-                  )}
-                  <label className="inline-flex items-center gap-1.5 text-[#CFD2DF] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={pollAllowMultiple}
-                      onChange={(e) => setPollAllowMultiple(e.target.checked)}
-                      className="rounded border-white/[0.15] bg-[#0B0D16] text-[#4CC9B8]"
-                    />
-                    Allow multiple
-                  </label>
-                </div>
-
-                {canPostAnnouncements && (
-                  <div className="space-y-2 pt-1.5 border-t border-white/[0.08]">
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#F2A65A] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={linkEnabled}
-                        onChange={(e) => {
-                          setLinkEnabled(e.target.checked);
-                          if (e.target.checked) setPollAllowMultiple(false);
-                        }}
-                        className="rounded border-white/[0.15] bg-[#0B0D16] text-[#F2A65A]"
-                      />
-                      Auto-mark mass bunk if option 1 wins
-                    </label>
-                    {linkEnabled && (
-                      <div className="space-y-1.5">
-                        <input
-                          type="date"
-                          value={linkDate}
-                          onChange={(e) => {
-                            setLinkDate(e.target.value);
-                            setLinkSlotId('');
-                          }}
-                          className="px-2.5 py-1 text-[11px] font-mono border border-white/[0.1] rounded-lg bg-[#0B0D16] text-[#F7F4EF]"
-                        />
-                        <div className="flex flex-wrap gap-1.5">
-                          {slotsOnLinkDate.length === 0 ? (
-                            <span className="text-[11px] text-[#8B90A3]">No classes on this day</span>
-                          ) : (
-                            slotsOnLinkDate.map((s) => {
-                              const active = (linkSlotId || slotsOnLinkDate[0]?.id) === s.id;
-                              return (
-                                <button
-                                  key={s.id}
-                                  type="button"
-                                  onClick={() => setLinkSlotId(s.id)}
-                                  className={`px-2.5 py-1 rounded-lg text-[11px] border transition-colors cursor-pointer ${
-                                    active
-                                      ? 'bg-[#F2A65A]/20 border-[#F2A65A]/60 text-[#F2A65A] font-medium'
-                                      : 'bg-[#0B0D16] border-white/[0.1] text-[#CFD2DF] hover:border-white/[0.25]'
-                                  }`}
-                                >
-                                  {subjectMap.get(s.subjectId)?.name ?? 'Class'} · {s.startTime}
-                                </button>
-                              );
-                            })
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {pollError && <p className="text-[11px] text-[#F87171]">{pollError}</p>}
-
-                <button
-                  type="submit"
-                  disabled={creatingPoll}
-                  className="w-full py-2 text-xs font-semibold rounded-xl bg-[#A892F2] text-[#0E0A1D] hover:bg-[#BAA6F7] disabled:opacity-50 cursor-pointer"
-                >
-                  {creatingPoll ? 'Posting Poll...' : 'Send Poll to Chat'}
-                </button>
-              </motion.form>
-            )}
-          </AnimatePresence>
-
-          {/* Composer bar with built-in WhatsApp-style Poll button */}
-          <form
-            onSubmit={handleSendChat}
-            className="shrink-0 p-3.5 border-t border-white/[0.08] flex items-center gap-2 bg-[#0B0D16]/45"
-          >
-            <button
-              type="button"
-              onClick={() => setPollSheetOpen((v) => !v)}
-              aria-label="Create poll in chat"
-              title="Create poll in chat"
-              className={`p-2.5 rounded-xl border transition-colors cursor-pointer shrink-0 ${
-                pollSheetOpen
-                  ? 'bg-[#A892F2]/25 border-[#A892F2]/55 text-[#A892F2]'
-                  : 'bg-white/[0.05] border-white/[0.1] text-[#CFD2DF] hover:text-[#A892F2] hover:border-[#A892F2]/40'
-              }`}
-            >
-              <BarChart2 className="w-4 h-4" />
-            </button>
-            <input
-              type="text"
-              value={chatText}
-              onChange={(e) => setChatText(e.target.value)}
-              placeholder="Write a message to the class..."
-              maxLength={1000}
-              aria-label="Class chat message"
-              className="flex-1 min-w-0 px-3.5 py-2 text-sm border border-white/[0.1] rounded-xl bg-[#0B0D16]/75 text-[#F7F4EF] placeholder:text-[#8B90A3] focus:outline-none focus:border-[#4CC9B8]"
-            />
-            <button
-              type="submit"
-              disabled={sending || !chatText.trim()}
-              aria-label="Send message"
-              className="p-2.5 bg-[#4CC9B8] text-[#071312] rounded-xl hover:bg-[#5FD6C6] disabled:opacity-50 transition-colors cursor-pointer shrink-0"
-            >
-              <Send className="w-4 h-4" />
-            </button>
-          </form>
-        </section>
-
-        {/* Side Column: Compact Official Notice Board */}
-        <aside className="lg:col-span-4 space-y-4">
-          <div className="glass-panel rounded-3xl overflow-hidden max-h-[680px] flex flex-col">
-            <div className="px-4 py-3.5 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
-              <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-[#F7F4EF]">
-                  Notice Board
-                </h2>
-                <p className="text-[11px] text-[#9398AC] tabular-nums">
-                  {announcements.length} official notice{announcements.length === 1 ? '' : 's'}
-                </p>
               </div>
-              {canPostAnnouncements && (
-                <button
-                  type="button"
-                  onClick={() => setComposerOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-[#071312] bg-[#4CC9B8] rounded-xl hover:bg-[#5FD6C6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {composerOpen ? <X className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                  {composerOpen ? 'Close' : 'Post'}
-                </button>
-              )}
-            </div>
 
-            <AnimatePresence initial={false}>
-              {canPostAnnouncements && composerOpen && (
-                <motion.form
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  onSubmit={handlePostAnnouncement}
-                  className="overflow-hidden border-b border-white/[0.08] bg-[#0B0D16]/55"
-                >
-                  <div className="p-4 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold text-[#F7F4EF]">New Notice</span>
-                      <span className="text-[10px] font-mono text-[#4CC9B8]">
-                        {currentRole.toUpperCase()}
+              {isMassBunkPoll && (
+                <div className="space-y-2">
+                  <input type="date" value={bunkDate} onChange={(e) => setBunkDate(e.target.value)} className="f-input" />
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="Select class for mass bunk poll">
+                    {slotsForBunkDate.length === 0 ? (
+                      <span className="text-xs" style={{ color: 'var(--mute)' }}>
+                        No scheduled classes on {bunkDate}.
                       </span>
-                    </div>
-                    <input
-                      type="text"
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      placeholder="Headline (e.g. Applied Physics shifted to LH-105)"
-                      maxLength={140}
-                      required
-                      className="w-full px-3 py-1.5 text-xs border border-white/[0.1] rounded-xl bg-[#0B0D16]/85 text-[#F7F4EF] placeholder:text-[#8B90A3] focus:outline-none focus:border-[#4CC9B8]"
-                    />
-                    <textarea
-                      value={body}
-                      onChange={(e) => setBody(e.target.value)}
-                      placeholder="Details, deadline, or venue..."
-                      maxLength={2000}
-                      rows={2}
-                      required
-                      className="w-full px-3 py-1.5 text-xs border border-white/[0.1] rounded-xl bg-[#0B0D16]/85 text-[#F7F4EF] placeholder:text-[#8B90A3] focus:outline-none focus:border-[#4CC9B8] resize-none"
-                    />
-                    <div className="flex flex-wrap gap-1">
-                      {CATEGORIES.map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={() => setCategory(c)}
-                          className={`px-2 py-1 rounded-lg text-[10px] font-medium border transition-colors cursor-pointer ${
-                            category === c
-                              ? 'bg-[#4CC9B8]/20 border-[#4CC9B8]/50 text-[#4CC9B8]'
-                              : 'bg-white/[0.03] border-white/[0.08] text-[#9398AC] hover:text-[#F7F4EF]'
-                          }`}
-                        >
-                          {c}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="flex items-center justify-between gap-2 pt-0.5">
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPriority((p) => (p === 'urgent' ? 'normal' : 'urgent'))
-                          }
-                          className={`px-2 py-1 rounded-lg text-[10px] font-medium border cursor-pointer ${
-                            priority === 'urgent'
-                              ? 'bg-[#F28298]/20 border-[#F28298]/50 text-[#F28298]'
-                              : 'border-white/[0.08] text-[#9398AC]'
-                          }`}
-                        >
-                          Urgent
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPinned((p) => !p)}
-                          className={`px-2 py-1 rounded-lg text-[10px] font-medium border cursor-pointer ${
-                            pinned
-                              ? 'bg-[#F2A65A]/20 border-[#F2A65A]/50 text-[#F2A65A]'
-                              : 'border-white/[0.08] text-[#9398AC]'
-                          }`}
-                        >
-                          Pin
-                        </button>
-                      </div>
-                      <button
-                        type="submit"
-                        disabled={posting}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-semibold text-[#071312] bg-[#4CC9B8] rounded-xl hover:bg-[#5FD6C6] disabled:opacity-50 cursor-pointer"
-                      >
-                        <Send className="w-3 h-3" aria-hidden="true" />
-                        {posting ? 'Saving...' : 'Publish'}
-                      </button>
-                    </div>
-                    {annError && (
-                      <p className="text-[11px] text-[#F87171]" role="alert">
-                        {annError}
-                      </p>
+                    ) : (
+                      slotsForBunkDate.map((s) => {
+                        const active = bunkSlotId === s.id;
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setBunkSlotId(active ? '' : s.id)}
+                            className="px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer"
+                            style={{
+                              background: active ? 'var(--grad)' : 'var(--well)',
+                              color: active ? 'var(--on)' : 'var(--mute)',
+                              border: active ? '1px solid transparent' : '1px solid var(--line)',
+                            }}
+                          >
+                            {subjectMap.get(s.subjectId)?.name ?? 'Class'} ({s.startTime})
+                          </button>
+                        );
+                      })
                     )}
                   </div>
-                </motion.form>
+                </div>
               )}
-            </AnimatePresence>
 
-            <div className="divide-y divide-white/[0.06] overflow-y-auto flex-1">
-              {announcements.length === 0 ? (
-                <p className="p-6 text-center text-xs text-[#8B90A3]">
-                  No notices posted yet.
-                </p>
-              ) : (
-                announcements.map((ann) => (
-                  <article key={ann.id} className="p-4 hover:bg-white/[0.02] transition-colors">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[#8B90A3]">
-                          {ann.pinned && (
-                            <Pin className="w-3 h-3 text-[#F2A65A]" aria-hidden="true" />
-                          )}
-                          <span
-                            className={
-                              ann.priority === 'urgent'
-                                ? 'text-[#F28298] font-semibold'
-                                : 'font-medium text-[#9398AC]'
-                            }
-                          >
-                            {ann.priority === 'urgent' ? 'Urgent' : ann.category}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span>{ann.authorName}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">
-                            {formatRelativeTime(ann.createdAtMs)}
-                          </span>
-                        </div>
-                        <h3 className="text-xs sm:text-[13px] font-semibold text-[#F7F4EF] mt-1 leading-snug">
-                          {ann.title}
-                        </h3>
-                        <p className="text-xs text-[#C8D0D5]/85 mt-1 leading-relaxed whitespace-pre-wrap">
-                          {ann.body}
-                        </p>
-                      </div>
-                      {canPostAnnouncements && (
-                        <div className="flex flex-col gap-0.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => onTogglePin(ann.id, !ann.pinned)}
-                            aria-label={ann.pinned ? `Unpin ${ann.title}` : `Pin ${ann.title}`}
-                            className={`p-1 rounded-lg transition-colors cursor-pointer ${
-                              ann.pinned
-                                ? 'text-[#F2A65A] bg-[#F2A65A]/15'
-                                : 'text-[#8B90A3] hover:text-[#F7F4EF] hover:bg-white/[0.07]'
-                            }`}
-                          >
-                            <Pin className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteAnnouncement(ann.id)}
-                            aria-label={`Delete ${ann.title}`}
-                            className="p-1 text-[#8B90A3] hover:text-[#F87171] hover:bg-[#F87171]/10 rounded-lg transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </article>
-                ))
-              )}
-            </div>
-          </div>
-        </aside>
-      </div>
+              <button type="submit" className="f-btn f-btn-hot w-full">
+                Post poll
+              </button>
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Ban,
-  Lightbulb,
   Palette,
   Pause,
   Play,
@@ -25,7 +24,7 @@ interface CommandPaletteProps {
   onTogglePomoRun: () => void;
   canManageClassWide: boolean;
   onOpenMassBunk: () => void;
-  onOpenFeatureRequest?: () => void;
+  onOpenAssistant?: () => void;
 }
 
 interface PaletteAction {
@@ -49,7 +48,7 @@ export function CommandPalette({
   onTogglePomoRun,
   canManageClassWide,
   onOpenMassBunk,
-  onOpenFeatureRequest,
+  onOpenAssistant,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -73,6 +72,21 @@ export function CommandPalette({
 
   const actions = useMemo<PaletteAction[]>(() => {
     const list: PaletteAction[] = [
+      ...(onOpenAssistant
+        ? [
+            {
+              id: 'act-assistant',
+              group: 'Quick Actions' as const,
+              label: 'Open Sarthi Assistant',
+              hint: 'Study chat, web search & live voice tutor',
+              icon: Sparkles,
+              run: () => {
+                onClose();
+                onOpenAssistant();
+              },
+            },
+          ]
+        : []),
       {
         id: 'act-timer',
         group: 'Quick Actions',
@@ -89,27 +103,12 @@ export function CommandPalette({
             {
               id: 'act-cancel',
               group: 'Quick Actions' as const,
-              label: 'Log Cancelled Class / Mass Bunk',
-              hint: 'Excludes from total count',
+              label: 'Log Mass Bunk / Cancel Class',
+              hint: 'CR & Admin only · excludes from total count',
               icon: Ban,
               run: () => {
                 onClose();
                 onOpenMassBunk();
-              },
-            },
-          ]
-        : []),
-      ...(onOpenFeatureRequest
-        ? [
-            {
-              id: 'act-feature-request',
-              group: 'Quick Actions' as const,
-              label: 'Request a Feature',
-              hint: 'Tell the admin what you need next',
-              icon: Lightbulb,
-              run: () => {
-                onClose();
-                onOpenFeatureRequest();
               },
             },
           ]
@@ -149,7 +148,7 @@ export function CommandPalette({
     onChangeScene,
     onTogglePomoRun,
     onOpenMassBunk,
-    onOpenFeatureRequest,
+    onOpenAssistant,
   ]);
 
   const filtered = useMemo(() => {
@@ -174,7 +173,7 @@ export function CommandPalette({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
-          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-md flex items-start justify-center pt-[12vh] px-4"
+          className="fixed inset-0 z-50 bg-black/68 backdrop-blur-sm flex items-start justify-center pt-[12vh] px-4"
           role="dialog"
           aria-modal="true"
           aria-label="Quick jump palette"
@@ -186,11 +185,15 @@ export function CommandPalette({
             animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
             exit={{ opacity: 0, y: -10, scale: 0.97, filter: 'blur(4px)' }}
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-            className="w-full max-w-lg glass-panel-strong rounded-3xl overflow-hidden shadow-[0_32px_90px_-16px_rgba(0,0,0,0.92)]"
+            className="f-card !p-0 w-full max-w-lg overflow-hidden shadow-2xl"
+            style={{ background: 'var(--card)' }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-4 py-3.5 border-b border-white/[0.08] flex items-center gap-3">
-              <Search className="w-4 h-4 text-[#F2A65A] shrink-0" aria-hidden="true" />
+            <div
+              className="px-4 py-3.5 flex items-center gap-3"
+              style={{ borderBottom: '1px solid var(--line)' }}
+            >
+              <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--sun)' }} aria-hidden="true" />
               <input
                 ref={inputRef}
                 type="text"
@@ -202,13 +205,14 @@ export function CommandPalette({
                   }
                 }}
                 placeholder="Jump to a space, switch vibe, or start timer..."
-                className="flex-1 bg-transparent text-sm text-[#F7F4EF] placeholder:text-[#9398AC] focus:outline-none"
+                className="flex-1 bg-transparent text-sm focus:outline-none"
+                style={{ color: 'var(--ink)' }}
               />
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Close quick jump"
-                className="p-1.5 rounded-xl text-[#9398AC] hover:text-[#F7F4EF] hover:bg-white/[0.08] cursor-pointer"
+                className="f-ic !w-8 !h-8 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -216,7 +220,7 @@ export function CommandPalette({
 
             <div className="max-h-[52vh] overflow-y-auto p-2.5 space-y-3">
               {filtered.length === 0 ? (
-                <p className="py-8 text-center text-xs text-[#9398AC]">
+                <p className="py-8 text-center text-xs" style={{ color: 'var(--mute)' }}>
                   Nothing matches &ldquo;{query}&rdquo;.
                 </p>
               ) : (
@@ -225,7 +229,10 @@ export function CommandPalette({
                   if (groupItems.length === 0) return null;
                   return (
                     <div key={group}>
-                      <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#9398AC]">
+                      <p
+                        className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider"
+                        style={{ color: 'var(--mute)' }}
+                      >
                         {group}
                       </p>
                       <div className="space-y-0.5">
@@ -238,29 +245,44 @@ export function CommandPalette({
                               whileHover={{ x: 3 }}
                               whileTap={{ scale: 0.985 }}
                               onClick={action.run}
-                              className="w-full px-3 py-2.5 rounded-2xl flex items-center justify-between gap-3 text-left hover:bg-white/[0.08] transition-colors cursor-pointer"
+                              className="w-full px-3 py-2.5 rounded-2xl flex items-center justify-between gap-3 text-left transition-colors cursor-pointer hover:brightness-110"
+                              style={{ background: action.active ? 'var(--well)' : 'transparent' }}
                             >
                               <span className="flex items-center gap-3 min-w-0">
                                 <span
-                                  className={`w-8 h-8 rounded-xl flex items-center justify-center border shrink-0 ${
+                                  className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                                  style={
                                     action.active
-                                      ? 'bg-[#F2A65A]/20 border-[#F2A65A]/40 text-[#F2A65A]'
-                                      : 'bg-white/[0.05] border-white/[0.08] text-[#CFD2DF]'
-                                  }`}
+                                      ? {
+                                          background: 'var(--grad)',
+                                          color: 'var(--on)',
+                                        }
+                                      : {
+                                          background: 'var(--well)',
+                                          border: '1px solid var(--line)',
+                                          color: 'var(--ink)',
+                                        }
+                                  }
                                 >
                                   <Icon className="w-4 h-4" aria-hidden="true" />
                                 </span>
                                 <span className="min-w-0">
-                                  <span className="block text-sm font-medium text-[#F7F4EF] truncate">
+                                  <span
+                                    className="block text-sm font-medium truncate"
+                                    style={{ color: 'var(--ink)' }}
+                                  >
                                     {action.label}
                                   </span>
-                                  <span className="block text-[11px] text-[#9398AC] truncate">
+                                  <span
+                                    className="block text-[11px] truncate"
+                                    style={{ color: 'var(--mute)' }}
+                                  >
                                     {action.hint}
                                   </span>
                                 </span>
                               </span>
                               {action.active && (
-                                <Sparkles className="w-3.5 h-3.5 text-[#F2A65A] shrink-0" />
+                                <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--sun)' }} />
                               )}
                             </motion.button>
                           );

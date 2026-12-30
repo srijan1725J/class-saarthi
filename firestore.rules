@@ -41,7 +41,7 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'chandra.oms@gmail.com';
+      return isVerified() && request.auth.token.email.lower() in ['chandra.oms@gmail.com', 'srijan1725j@gmail.com'];
     }
 
     function hasRoleDoc() {
@@ -88,7 +88,7 @@ service cloud.firestore {
 
     function isValidClassConfig(data) {
       return data.keys().hasAll(['semesterName', 'department', 'institute', 'batchSize', 'startDate', 'endDate', 'thresholdPercent', 'updatedBy', 'updatedAt'])
-        && data.keys().hasOnly(['semesterName', 'department', 'institute', 'batchSize', 'startDate', 'endDate', 'thresholdPercent', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['semesterName', 'department', 'institute', 'batchSize', 'startDate', 'endDate', 'thresholdPercent', 'chatRetentionDays', 'updatedBy', 'updatedAt'])
         && data.semesterName is string && data.semesterName.size() >= 1 && data.semesterName.size() <= 100
         && data.department is string && data.department.size() >= 1 && data.department.size() <= 120
         && data.institute is string && data.institute.size() >= 1 && data.institute.size() <= 120
@@ -96,6 +96,7 @@ service cloud.firestore {
         && isValidDateStr(data.startDate)
         && isValidDateStr(data.endDate)
         && data.thresholdPercent is number && data.thresholdPercent >= 50 && data.thresholdPercent <= 95
+        && (!('chatRetentionDays' in data) || (data.chatRetentionDays is number && data.chatRetentionDays >= 0 && data.chatRetentionDays <= 365))
         && data.updatedBy is string && data.updatedBy == request.auth.uid && data.updatedBy.size() <= 128
         && data.updatedAt is timestamp;
     }
@@ -254,13 +255,30 @@ service cloud.firestore {
 
     function isValidChecklistTask(data, userId) {
       return data.keys().hasAll(['userId', 'title', 'subjectId', 'dueDate', 'completed', 'priority', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['userId', 'title', 'subjectId', 'dueDate', 'completed', 'priority', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'title', 'subjectId', 'dueDate', 'scheduledTime', 'endTime', 'completed', 'priority', 'createdAt', 'updatedAt'])
         && data.userId is string && data.userId == userId && isValidId(data.userId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
         && data.subjectId is string && data.subjectId.size() <= 128
         && data.dueDate is string && (data.dueDate.size() == 0 || isValidDateStr(data.dueDate))
+        && (!('scheduledTime' in data) || (data.scheduledTime is string && (data.scheduledTime.size() == 0 || isValidTimeStr(data.scheduledTime))))
+        && (!('endTime' in data) || (data.endTime is string && (data.endTime.size() == 0 || isValidTimeStr(data.endTime))))
         && data.completed is bool
         && data.priority in ['normal', 'high']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPersonalBlock(data, userId) {
+      return data.keys().hasAll(['userId', 'title', 'date', 'startTime', 'endTime', 'note', 'colorIndex', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'title', 'date', 'startTime', 'endTime', 'note', 'colorIndex', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && isValidDateStr(data.date)
+        && isValidTimeStr(data.startTime)
+        && isValidTimeStr(data.endTime)
+        && data.endTime > data.startTime
+        && data.note is string && data.note.size() <= 400
+        && data.colorIndex is number && data.colorIndex >= 0 && data.colorIndex <= 4
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -280,6 +298,15 @@ service cloud.firestore {
     }
 
     function isValidCrAllowlist(data) {
+      return data.keys().hasAll(['email', 'label', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['email', 'label', 'addedBy', 'createdAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.label is string && data.label.size() <= 80
+        && data.addedBy is string && data.addedBy == request.auth.uid && data.addedBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWorkspaceAllowlist(data) {
       return data.keys().hasAll(['email', 'label', 'addedBy', 'createdAt'])
         && data.keys().hasOnly(['email', 'label', 'addedBy', 'createdAt'])
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
@@ -423,8 +450,26 @@ service cloud.firestore {
           && incoming().userId == existing().userId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subjectId', 'dueDate', 'completed', 'priority', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subjectId', 'dueDate', 'scheduledTime', 'endTime', 'completed', 'priority', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(taskId) && isOwner(userId);
+      }
+
+      match /personalBlocks/{blockId} {
+        allow get: if isValidId(userId) && isValidId(blockId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(blockId)
+          && isOwner(userId)
+          && isValidPersonalBlock(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(blockId)
+          && isValidPersonalBlock(incoming(), userId)
+          && isOwner(userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'date', 'startTime', 'endTime', 'note', 'colorIndex', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(blockId) && isOwner(userId);
       }
     }
 
@@ -464,7 +509,8 @@ service cloud.firestore {
         && isValidClassConfig(incoming())
         && isCrOrAdmin()
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['semesterName', 'department', 'institute', 'batchSize', 'startDate', 'endDate', 'thresholdPercent', 'updatedBy', 'updatedAt']);
+        && (!('chatRetentionDays' in incoming().diff(existing()).affectedKeys()) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['semesterName', 'department', 'institute', 'batchSize', 'startDate', 'endDate', 'thresholdPercent', 'chatRetentionDays', 'updatedBy', 'updatedAt']);
       allow delete: if isValidId(configId) && isAdmin();
     }
 
@@ -667,6 +713,18 @@ service cloud.firestore {
       allow create: if isValidId(allowId)
         && isAdmin()
         && isValidCrAllowlist(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(allowId) && isAdmin();
+    }
+
+    // ---------- Google Calendar & Tasks Access Allowlist (Admin Managed) ----------
+    match /workspaceAllowlist/{allowId} {
+      allow get: if isValidId(allowId) && (isAdmin() || (isVerified() && existing().email == request.auth.token.email.lower()));
+      allow list: if isAdmin() || (isVerified() && existing().email == request.auth.token.email.lower());
+      allow create: if isValidId(allowId)
+        && isAdmin()
+        && isValidWorkspaceAllowlist(incoming())
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isValidId(allowId) && isAdmin();

@@ -30,78 +30,148 @@ export function buildSeedSemesterDates() {
 }
 
 export const DEFAULT_SUBJECTS: Subject[] = [
+  // Theory Classes
   {
     id: 'sub-ma102',
-    code: 'MA102',
-    name: 'Engineering Mathematics II',
+    code: 'MA101',
+    name: 'Mathematics-I',
     faculty: 'Dr. A. Verma',
     credits: 4,
     colorKey: 'teal',
     createdBy: 'seed',
   },
   {
-    id: 'sub-ch102',
-    code: 'CH102',
-    name: 'Material & Energy Balance',
-    faculty: 'Dr. R. Sharma',
-    credits: 4,
-    colorKey: 'blue',
-    createdBy: 'seed',
-  },
-  {
-    id: 'sub-ph102',
-    code: 'PH102',
-    name: 'Applied Physics II',
+    id: 'sub-ph101',
+    code: 'PH101',
+    name: 'Physics-I',
     faculty: 'Dr. S. Patel',
     credits: 3,
     colorKey: 'amber',
     createdBy: 'seed',
   },
   {
-    id: 'sub-cy102',
-    code: 'CY102',
-    name: 'Industrial Chemistry',
+    id: 'sub-ch101',
+    code: 'CH101',
+    name: 'Applied Chemistry',
     faculty: 'Dr. N. Mishra',
     credits: 3,
     colorKey: 'emerald',
     createdBy: 'seed',
   },
   {
-    id: 'sub-cs102',
-    code: 'CS102',
-    name: 'Programming & Problem Solving',
+    id: 'sub-ee101',
+    code: 'EE101',
+    name: 'Basic Electrical Engg.',
     faculty: 'Prof. K. Rao',
     credits: 3,
+    colorKey: 'blue',
+    createdBy: 'seed',
+  },
+  {
+    id: 'sub-hs101',
+    code: 'HS101',
+    name: 'Communication Skill',
+    faculty: 'Dr. R. Sharma',
+    credits: 2,
+    colorKey: 'violet',
+    createdBy: 'seed',
+  },
+  // Labs (separate attendance — once a week)
+  {
+    id: 'sub-ch101-lab',
+    code: 'CH101P',
+    name: 'Applied Chemistry Lab',
+    faculty: 'Dr. N. Mishra',
+    credits: 1,
+    colorKey: 'emerald',
+    createdBy: 'seed',
+  },
+  {
+    id: 'sub-ph101-lab',
+    code: 'PH101P',
+    name: 'Physics-I Lab',
+    faculty: 'Dr. S. Patel',
+    credits: 1,
+    colorKey: 'amber',
+    createdBy: 'seed',
+  },
+  {
+    id: 'sub-ee101-lab',
+    code: 'EE101P',
+    name: 'Basic Electrical Engg. Lab',
+    faculty: 'Prof. K. Rao',
+    credits: 1,
+    colorKey: 'blue',
+    createdBy: 'seed',
+  },
+  {
+    id: 'sub-hs101-lab',
+    code: 'HS101P',
+    name: 'Communication Skill Lab',
+    faculty: 'Dr. R. Sharma',
+    credits: 1,
+    colorKey: 'violet',
+    createdBy: 'seed',
+  },
+  {
+    id: 'sub-yo101-lab',
+    code: 'YO101P',
+    name: 'Yoga & Health Lab',
+    faculty: 'Sports & Wellness Cell',
+    credits: 1,
+    colorKey: 'teal',
+    createdBy: 'seed',
+  },
+  {
+    id: 'sub-ws101-lab',
+    code: 'ME101P',
+    name: 'Workshop',
+    faculty: 'Workshop Dept.',
+    credits: 2,
     colorKey: 'slate',
+    createdBy: 'seed',
+  },
+  {
+    id: 'sub-ve101-lab',
+    code: 'VE101P',
+    name: 'Value Education Lab',
+    faculty: 'Humanities Dept.',
+    credits: 1,
+    colorKey: 'rose',
     createdBy: 'seed',
   },
 ];
 
+// Mon–Fri timetable matching Periods I–X (09:00–18:00, Recess 13:00–14:00)
 export const DEFAULT_SLOTS: ScheduleSlot[] = [
   // Monday
-  { id: 'slot-mon-0900-ma102', dayOfWeek: 1, startTime: '09:00', endTime: '10:00', subjectId: 'sub-ma102', room: 'LH-204', sessionType: 'Lecture', createdBy: 'seed' },
-  { id: 'slot-mon-1000-ch102', dayOfWeek: 1, startTime: '10:00', endTime: '11:00', subjectId: 'sub-ch102', room: 'CH-101', sessionType: 'Lecture', createdBy: 'seed' },
-  { id: 'slot-mon-1115-ph102', dayOfWeek: 1, startTime: '11:15', endTime: '12:15', subjectId: 'sub-ph102', room: 'LH-108', sessionType: 'Lecture', createdBy: 'seed' },
-  { id: 'slot-mon-1400-cs102', dayOfWeek: 1, startTime: '14:00', endTime: '16:00', subjectId: 'sub-cs102', room: 'CC-02', sessionType: 'Lab', createdBy: 'seed' },
+  { id: 'slot-mon-0900-yo101-lab', dayOfWeek: 1, startTime: '09:00', endTime: '10:40', subjectId: 'sub-yo101-lab', room: 'APJ Abdul Kalam Hall', sessionType: 'Lab', createdBy: 'seed' },
+  { id: 'slot-mon-1040-ma102', dayOfWeek: 1, startTime: '10:40', endTime: '11:30', subjectId: 'sub-ma102', room: 'SN-3', sessionType: 'Lecture', createdBy: 'seed' },
+  { id: 'slot-mon-1130-ph101', dayOfWeek: 1, startTime: '11:30', endTime: '12:20', subjectId: 'sub-ph101', room: 'SN-3', sessionType: 'Lecture', createdBy: 'seed' },
+  { id: 'slot-mon-1220-ch101', dayOfWeek: 1, startTime: '12:20', endTime: '13:00', subjectId: 'sub-ch101', room: 'SN-3', sessionType: 'Lecture', createdBy: 'seed' },
   // Tuesday
-  { id: 'slot-tue-0900-cy102', dayOfWeek: 2, startTime: '09:00', endTime: '10:00', subjectId: 'sub-cy102', room: 'LH-204', sessionType: 'Lecture', createdBy: 'seed' },
-  { id: 'slot-tue-1000-cs102', dayOfWeek: 2, startTime: '10:00', endTime: '11:00', subjectId: 'sub-cs102', room: 'LH-105', sessionType: 'Lecture', createdBy: 'seed' },
-  { id: 'slot-tue-1115-ch102', dayOfWeek: 2, startTime: '11:15', endTime: '12:15', subjectId: 'sub-ch102', room: 'CH-101', sessionType: 'Tutorial', createdBy: 'seed' },
+  { id: 'slot-tue-1400-hs101', dayOfWeek: 2, startTime: '14:00', endTime: '14:50', subjectId: 'sub-hs101', room: 'SN-3', sessionType: 'Lecture', createdBy: 'seed' },
+  { id: 'slot-tue-1450-ee101', dayOfWeek: 2, startTime: '14:50', endTime: '15:40', subjectId: 'sub-ee101', room: 'SN-3', sessionType: 'Lecture', createdBy: 'seed' },
+  { id: 'slot-tue-1540-ma102', dayOfWeek: 2, startTime: '15:40', endTime: '16:30', subjectId: 'sub-ma102', room: 'SN-3', sessionType: 'Lecture', createdBy: 'seed' },
+  { id: 'slot-tue-1630-ch101', dayOfWeek: 2, startTime: '16:30', endTime: '17:15', subjectId: 'sub-ch101', room: 'SN-3', sessionType: 'Lecture', createdBy: 'seed' },
   // Wednesday
-  { id: 'slot-wed-0900-ma102', dayOfWeek: 3, startTime: '09:00', endTime: '10:00', subjectId: 'sub-ma102', room: 'LH-204', sessionType: 'Lecture', createdBy: 'seed' },
-  { id: 'slot-wed-1000-ph102', dayOfWeek: 3, startTime: '10:00', endTime: '11:00', subjectId: 'sub-ph102', room: 'LH-108', sessionType: 'Lecture', createdBy: 'seed' },
-  { id: 'slot-wed-1115-cy102', dayOfWeek: 3, startTime: '11:15', endTime: '12:15', subjectId: 'sub-cy102', room: 'LH-204', sessionType: 'Lecture', createdBy: 'seed' },
+  { id: 'slot-wed-0950-hs101', dayOfWeek: 3, startTime: '09:50', endTime: '10:40', subjectId: 'sub-hs101', room: 'SN-3', sessionType: 'Lecture', createdBy: 'seed' },
+  { id: 'slot-wed-1040-ma102', dayOfWeek: 3, startTime: '10:40', endTime: '11:30', subjectId: 'sub-ma102', room: 'SN-3', sessionType: 'Lecture', createdBy: 'seed' },
+  { id: 'slot-wed-1130-ee101', dayOfWeek: 3, startTime: '11:30', endTime: '12:20', subjectId: 'sub-ee101', room: 'SN-3', sessionType: 'Lecture', createdBy: 'seed' },
+  { id: 'slot-wed-1220-ph101', dayOfWeek: 3, startTime: '12:20', endTime: '13:00', subjectId: 'sub-ph101', room: 'SN-3', sessionType: 'Lecture', createdBy: 'seed' },
+  { id: 'slot-wed-1400-ph101-lab', dayOfWeek: 3, startTime: '14:00', endTime: '15:40', subjectId: 'sub-ph101-lab', room: 'Physics Lab', sessionType: 'Lab', createdBy: 'seed' },
+  { id: 'slot-wed-1540-ch101-lab', dayOfWeek: 3, startTime: '15:40', endTime: '17:15', subjectId: 'sub-ch101-lab', room: 'Chemistry Lab', sessionType: 'Lab', createdBy: 'seed' },
   // Thursday
-  { id: 'slot-thu-0900-ch102', dayOfWeek: 4, startTime: '09:00', endTime: '10:00', subjectId: 'sub-ch102', room: 'CH-101', sessionType: 'Lecture', createdBy: 'seed' },
-  { id: 'slot-thu-1000-ma102', dayOfWeek: 4, startTime: '10:00', endTime: '11:00', subjectId: 'sub-ma102', room: 'LH-204', sessionType: 'Tutorial', createdBy: 'seed' },
-  { id: 'slot-thu-1400-cy102', dayOfWeek: 4, startTime: '14:00', endTime: '16:00', subjectId: 'sub-cy102', room: 'Chem Lab', sessionType: 'Lab', createdBy: 'seed' },
+  { id: 'slot-thu-0900-ee101-lab', dayOfWeek: 4, startTime: '09:00', endTime: '10:40', subjectId: 'sub-ee101-lab', room: 'Basic Electrical Lab', sessionType: 'Lab', createdBy: 'seed' },
+  { id: 'slot-thu-1040-hs101-lab', dayOfWeek: 4, startTime: '10:40', endTime: '12:20', subjectId: 'sub-hs101-lab', room: 'CCC', sessionType: 'Lab', createdBy: 'seed' },
+  { id: 'slot-thu-1400-ws101-lab', dayOfWeek: 4, startTime: '14:00', endTime: '17:15', subjectId: 'sub-ws101-lab', room: 'Workshop', sessionType: 'Lab', createdBy: 'seed' },
   // Friday
-  { id: 'slot-fri-0900-cs102', dayOfWeek: 5, startTime: '09:00', endTime: '10:00', subjectId: 'sub-cs102', room: 'LH-105', sessionType: 'Lecture', createdBy: 'seed' },
-  { id: 'slot-fri-1000-ph102', dayOfWeek: 5, startTime: '10:00', endTime: '11:00', subjectId: 'sub-ph102', room: 'LH-108', sessionType: 'Lecture', createdBy: 'seed' },
-  { id: 'slot-fri-1115-ch102', dayOfWeek: 5, startTime: '11:15', endTime: '12:15', subjectId: 'sub-ch102', room: 'CH-101', sessionType: 'Lecture', createdBy: 'seed' },
-  // Saturday
-  { id: 'slot-sat-0900-ma102', dayOfWeek: 6, startTime: '09:00', endTime: '10:00', subjectId: 'sub-ma102', room: 'LH-204', sessionType: 'Lecture', createdBy: 'seed' },
-  { id: 'slot-sat-1000-cy102', dayOfWeek: 6, startTime: '10:00', endTime: '11:00', subjectId: 'sub-cy102', room: 'LH-204', sessionType: 'Lecture', createdBy: 'seed' },
+  { id: 'slot-fri-0900-ee101', dayOfWeek: 5, startTime: '09:00', endTime: '09:50', subjectId: 'sub-ee101', room: 'SN-3', sessionType: 'Lecture', createdBy: 'seed' },
+  { id: 'slot-fri-0950-hs101', dayOfWeek: 5, startTime: '09:50', endTime: '10:40', subjectId: 'sub-hs101', room: 'SN-3', sessionType: 'Lecture', createdBy: 'seed' },
+  { id: 'slot-fri-1040-ch101', dayOfWeek: 5, startTime: '10:40', endTime: '11:30', subjectId: 'sub-ch101', room: 'SN-3', sessionType: 'Lecture', createdBy: 'seed' },
+  { id: 'slot-fri-1130-ma102', dayOfWeek: 5, startTime: '11:30', endTime: '12:20', subjectId: 'sub-ma102', room: 'SN-3', sessionType: 'Lecture', createdBy: 'seed' },
+  { id: 'slot-fri-1220-ph101', dayOfWeek: 5, startTime: '12:20', endTime: '13:00', subjectId: 'sub-ph101', room: 'SN-3', sessionType: 'Lecture', createdBy: 'seed' },
+  { id: 'slot-fri-1400-ve101-lab', dayOfWeek: 5, startTime: '14:00', endTime: '15:40', subjectId: 'sub-ve101-lab', room: 'SN-3', sessionType: 'Lab', createdBy: 'seed' },
 ];
 
 export function createSeedState() {
@@ -116,6 +186,7 @@ export function createSeedState() {
     startDate,
     endDate,
     thresholdPercent: 75,
+    chatRetentionDays: 7,
     updatedBy: 'seed',
     updatedAtMs: now,
   };
@@ -126,14 +197,14 @@ export function createSeedState() {
   const cancellations: CancellationEvent[] = [];
   const extraClasses: ExtraClassSession[] = [
     {
-      id: 'extra-2027-01-09-ch102',
+      id: 'extra-2027-01-09-ee101',
       date: '2027-01-09',
       startTime: '11:30',
       endTime: '12:30',
-      subjectId: 'sub-ch102',
-      room: 'CH-101',
+      subjectId: 'sub-ee101',
+      room: 'LH-105',
       sessionType: 'Tutorial',
-      note: 'Makeup recycle-balance numerical session scheduled by Dr. R. Sharma.',
+      note: 'Makeup circuit-analysis numerical session scheduled by Prof. K. Rao.',
       createdBy: 'seed-cr',
       createdByName: 'Aarav Deshmukh (CR)',
       createdAtMs: now - 3 * 86400_000,
@@ -191,7 +262,7 @@ export function createSeedState() {
       );
       if (isCancelled) return;
 
-      if (!medicalAdded && dayNum === 13 && slot.subjectId === 'sub-ph102') {
+      if (!medicalAdded && dayNum === 13 && slot.subjectId === 'sub-ph101') {
         records.push({
           id: `${dateStr}_${slot.id}`,
           userId: 'preview-student',
@@ -206,14 +277,16 @@ export function createSeedState() {
       }
 
       let present = true;
-      if (slot.subjectId === 'sub-ph102') {
+      if (slot.subjectId === 'sub-ph101') {
         present = (dayNum + idx) % 3 !== 0; // Shortage preview
-      } else if (slot.subjectId === 'sub-cs102') {
+      } else if (slot.subjectId === 'sub-hs101') {
         present = (dayNum + idx) % 4 !== 0; // Watch / edge preview
-      } else if (slot.subjectId === 'sub-cy102') {
+      } else if (slot.subjectId === 'sub-ch101') {
         present = (dayNum + idx) % 5 !== 0; // Safe preview
-      } else if (slot.subjectId === 'sub-ch102') {
+      } else if (slot.subjectId === 'sub-ee101') {
         present = (dayNum + idx) % 6 !== 0; // Safe preview
+      } else if (slot.subjectId.endsWith('-lab')) {
+        present = true; // Weekly labs attended in opening seed weeks
       } else {
         present = (dayNum + idx) % 8 !== 0; // Safe preview
       }
@@ -232,11 +305,11 @@ export function createSeedState() {
 
   // Mark extra tutorial attended in preview
   records.push({
-    id: '2027-01-09_extra-2027-01-09-ch102',
+    id: '2027-01-09_extra-2027-01-09-ee101',
     userId: 'preview-student',
     date: '2027-01-09',
-    slotId: 'extra-2027-01-09-ch102',
-    subjectId: 'sub-ch102',
+    slotId: 'extra-2027-01-09-ee101',
+    subjectId: 'sub-ee101',
     status: 'present',
     updatedAtMs: now - 2 * 86400_000,
   });
@@ -244,8 +317,8 @@ export function createSeedState() {
   const announcements: Announcement[] = [
     {
       id: 'ann-1',
-      title: 'Material & Energy Balance Assignment 2 deadline extended',
-      body: 'Dr. R. Sharma confirmed submission of Assignment 2 (Stoichiometry & Recycle Streams) is extended to Friday 5:00 PM at CH-101. Handwritten sheets only.',
+      title: 'Basic Electrical Engineering Assignment 2 deadline extended',
+      body: 'Prof. K. Rao confirmed submission of Assignment 2 (Thevenin & Norton Circuits) is extended to Friday 5:00 PM at LH-105. Handwritten sheets only.',
       priority: 'urgent',
       category: 'Assignment',
       pinned: true,
@@ -294,7 +367,7 @@ export function createSeedState() {
     },
     {
       id: 'msg-2',
-      body: 'Confirmed combined orientation for the first 30 mins in CH-101, then regular lab batches.',
+      body: 'Confirmed combined orientation for the first 30 mins, then regular lab batches.',
       authorId: 'seed-cr',
       authorName: 'Aarav Deshmukh',
       authorRole: 'cr',
@@ -303,7 +376,7 @@ export function createSeedState() {
     },
     {
       id: 'msg-3',
-      body: 'Thanks! Also make sure to update Applied Physics II attendance if you attended Monday extra problem session.',
+      body: 'Thanks! Also make sure to update Physics I attendance if you attended Monday extra problem session.',
       authorId: 'seed-s2',
       authorName: 'Siddharth Nair',
       authorRole: 'student',
@@ -347,7 +420,7 @@ export function createSeedState() {
   const polls: Poll[] = [
     {
       id: 'poll-1',
-      question: 'Which slots work best for the Engineering Mathematics II Midsem revision session?',
+      question: 'Which slots work best for the Math II Midsem revision session?',
       options: [
         'Wednesday 5:00 PM (LH-204)',
         'Friday 4:30 PM (LH-204)',
@@ -362,7 +435,7 @@ export function createSeedState() {
     },
     {
       id: 'poll-2',
-      question: 'Mass bunk Friday 11:15 AM Material & Energy Balance lecture for Electika prep?',
+      question: 'Mass bunk Friday 9:00 AM Basic Electrical Engg. lecture for Electika prep?',
       options: [
         'Yes — cancel the class',
         'No — attend regularly',
@@ -373,10 +446,10 @@ export function createSeedState() {
       authorName: 'Aarav Deshmukh',
       createdAtMs: now - 8 * 3600_000,
       linkedMassBunk: {
-        subjectId: 'sub-ch102',
+        subjectId: 'sub-ee101',
         date: '2027-01-22',
-        slotId: 'slot-fri-1115-ch102',
-        label: 'Material & Energy Balance · Fri 2027-01-22 (11:15–12:15)',
+        slotId: 'slot-fri-0900-ee101',
+        label: 'Basic Electrical Engg. · Fri 2027-01-22 (09:00–09:50)',
       },
     },
   ];
@@ -395,25 +468,25 @@ export function createSeedState() {
 
   const calendarEvents: CalendarEvent[] = [
     {
-      id: 'cal-near-ch102-assign',
-      title: 'Material & Energy Balance Assignment 2 — Recycle Streams',
+      id: 'cal-near-ee101-assign',
+      title: 'Basic Electrical Engineering Assignment 2 — Circuits',
       startDate: addDaysStr(1),
       endDate: addDaysStr(1),
       kind: 'assignment',
-      subjectId: 'sub-ch102',
-      description: 'Submit handwritten sheets at CH-101 before 5:00 PM.',
+      subjectId: 'sub-ee101',
+      description: 'Submit handwritten sheets at LH-105 before 5:00 PM.',
       scope: 'class',
       ownerId: 'seed-cr',
       source: 'user',
       createdAtMs: now - 6 * 3600_000,
     },
     {
-      id: 'cal-near-ph102-lab',
-      title: 'Applied Physics II Optics Lab Record Sign-off',
+      id: 'cal-near-ph101-lab',
+      title: 'Physics I Optics Lab Record Sign-off',
       startDate: addDaysStr(3),
       endDate: addDaysStr(3),
       kind: 'assignment',
-      subjectId: 'sub-ph102',
+      subjectId: 'sub-ph101',
       description: 'Complete graph calculations and observations before lab slot.',
       scope: 'personal',
       ownerId: 'preview-student',
@@ -421,13 +494,13 @@ export function createSeedState() {
       createdAtMs: now - 10 * 3600_000,
     },
     {
-      id: 'cal-near-cs102-quiz',
-      title: 'C Pointers Class Test',
+      id: 'cal-near-hs101-quiz',
+      title: 'Communication Skills Presentation Review',
       startDate: addDaysStr(6),
       endDate: addDaysStr(6),
       kind: 'exam',
-      subjectId: 'sub-cs102',
-      description: '30-minute quiz covering arrays, pointers, and recursion.',
+      subjectId: 'sub-hs101',
+      description: 'Short group presentation and technical writing check.',
       scope: 'class',
       ownerId: 'seed-cr',
       source: 'user',
@@ -439,9 +512,11 @@ export function createSeedState() {
   const tasks: ChecklistTask[] = [
     {
       id: 'task-1',
-      title: 'Finish Q4 & Q5 of stoichiometry sheet',
-      subjectId: 'sub-ch102',
-      dueDate: addDaysStr(1),
+      title: 'Finish Q4 & Q5 of AC circuits sheet',
+      subjectId: 'sub-ee101',
+      dueDate: todayStr,
+      scheduledTime: '18:00',
+      endTime: '19:00',
       completed: false,
       priority: 'high',
       createdAtMs: now - 4 * 3600_000,
@@ -449,8 +524,10 @@ export function createSeedState() {
     {
       id: 'task-2',
       title: 'Plot interference fringe graph for lab record',
-      subjectId: 'sub-ph102',
-      dueDate: addDaysStr(3),
+      subjectId: 'sub-ph101',
+      dueDate: todayStr,
+      scheduledTime: '20:30',
+      endTime: '21:15',
       completed: false,
       priority: 'high',
       createdAtMs: now - 7 * 3600_000,
@@ -459,7 +536,7 @@ export function createSeedState() {
       id: 'task-3',
       title: 'Revise eigenvalues & Cayley-Hamilton proofs',
       subjectId: 'sub-ma102',
-      dueDate: addDaysStr(5),
+      dueDate: '',
       completed: false,
       priority: 'normal',
       createdAtMs: now - 12 * 3600_000,
@@ -475,10 +552,10 @@ export function createSeedState() {
     },
     {
       id: 'task-5',
-      title: 'Dry-run recursion lab programs in Code::Blocks',
-      subjectId: 'sub-cs102',
+      title: 'Draft slides for Communication Skills seminar',
+      subjectId: 'sub-hs101',
       dueDate: addDaysStr(4),
-      completed: true,
+      completed: false,
       priority: 'normal',
       createdAtMs: now - 30 * 3600_000,
     },
@@ -487,11 +564,11 @@ export function createSeedState() {
   const resources: SubjectResource[] = [
     {
       id: 'res-official-cal',
-      subjectId: 'sub-ch102',
+      subjectId: '',
       category: 'Extra Materials',
-      title: 'NIT Raipur Official Calendar — UG Spring 2027 (PDF)',
-      url: '/assets/aistudio/UG_SPRING_2027_3fac9cfd.pdf',
-      notes: 'Tentative schedule covering Midsems (Mar 9–13), Holi break, Endsems (Apr 26–May 07), and fests.',
+      title: 'NIT Raipur Official Calendar — Spring 2027 (New PDF)',
+      url: '/assets/aistudio/SPRING_2027_New.pdf',
+      notes: 'Updated Spring 2027 schedule (Midsems Mar 9–13, Holi Mar 22–26, Endsems Apr 26–May 08, Summer May 28–Jul 11).',
       addedBy: 'seed-cr',
       addedByName: 'Aarav Deshmukh',
       createdAtMs: now - 1 * 3600_000,
@@ -502,7 +579,7 @@ export function createSeedState() {
       category: 'Class Notes',
       title: 'Unit 1 & 2 — Matrices & Differential Equations (Senior Notes)',
       url: 'https://ocw.mit.edu/courses/18-03-differential-equations-spring-2010/',
-      notes: 'Handwritten PDF link from 2025 Chem batch CR drive folder.',
+      notes: 'Handwritten PDF link from senior batch CR drive folder.',
       addedBy: 'seed-cr',
       addedByName: 'Aarav Deshmukh',
       createdAtMs: now - 2 * 86400_000,
@@ -519,54 +596,32 @@ export function createSeedState() {
       createdAtMs: now - 3 * 86400_000,
     },
     {
-      id: 'res-ch102-notes',
-      subjectId: 'sub-ch102',
+      id: 'res-ee101-notes',
+      subjectId: 'sub-ee101',
       category: 'Class Notes',
-      title: 'Material Balance — Recycle, Bypass & Purge Lecture Deck',
-      url: 'https://learncheme.com/screencasts/mass-energy-balances/',
-      notes: 'Worked examples matching Dr. R. Sharma Assignment 2.',
+      title: 'Basic Electrical Engineering — DC & AC Circuits Deck',
+      url: 'https://www.electronics-tutorials.ws/',
+      notes: 'Worked examples matching Prof. K. Rao Assignment 2.',
       addedBy: 'seed-cr',
       addedByName: 'Aarav Deshmukh',
       createdAtMs: now - 1 * 86400_000,
     },
     {
-      id: 'res-ch102-video',
-      subjectId: 'sub-ch102',
-      category: 'Images & Videos',
-      title: 'General Material Balance Equation (LearnChemE Video)',
-      url: 'https://www.youtube.com/watch?v=10qbOTikL1k',
-      notes: 'Clear 6-minute visual introduction before Unit 1 & Assignment 2 numericals.',
-      addedBy: 'seed-cr',
-      addedByName: 'Aarav Deshmukh',
-      createdAtMs: now - 4 * 86400_000,
-    },
-    {
-      id: 'res-ch102-energy-video',
-      subjectId: 'sub-ch102',
-      category: 'Images & Videos',
-      title: 'Introduction to Energy Balances (LearnChemE Video)',
-      url: 'https://www.youtube.com/watch?v=RF778F-D6p8',
-      notes: 'First Law of Thermodynamics walkthrough for Chem Engg freshmen.',
-      addedBy: 'seed-admin',
-      addedByName: 'Om Chandra',
-      createdAtMs: now - 3 * 86400_000,
-    },
-    {
-      id: 'res-ph102-pyq',
-      subjectId: 'sub-ph102',
+      id: 'res-ph101-pyq',
+      subjectId: 'sub-ph101',
       category: 'PYQ',
-      title: 'Wave Optics & Quantum Mechanics Question Bank',
+      title: 'Wave Optics & Mechanics Question Bank',
       url: 'https://ocw.mit.edu/courses/8-03sc-physics-iii-vibrations-and-waves-fall-2016/',
-      notes: 'Focus on Newton rings, diffraction grating, and 1D potential well numericals.',
+      notes: 'Focus on Newton rings, diffraction grating, and oscillations numericals.',
       addedBy: 'seed-cr',
       addedByName: 'Aarav Deshmukh',
       createdAtMs: now - 5 * 86400_000,
     },
     {
-      id: 'res-cy102-extra',
-      subjectId: 'sub-cy102',
+      id: 'res-ch101-extra',
+      subjectId: 'sub-ch101',
       category: 'Extra Materials',
-      title: 'Industrial Catalysis & Water Treatment Summary Sheet',
+      title: 'Chemistry — Water Treatment & Catalysis Summary Sheet',
       url: 'https://chem.libretexts.org/',
       notes: 'Quick 4-page revision sheet for hardness EDTA numericals.',
       addedBy: 'seed-cr',
@@ -574,12 +629,12 @@ export function createSeedState() {
       createdAtMs: now - 6 * 86400_000,
     },
     {
-      id: 'res-cs102-links',
-      subjectId: 'sub-cs102',
+      id: 'res-hs101-links',
+      subjectId: 'sub-hs101',
       category: 'Links',
-      title: 'C Programming Pointer Visualizer & Practice Sheets',
-      url: 'https://pythontutor.com/c.html',
-      notes: 'Step through pointer arithmetic and recursion stack frames visually.',
+      title: 'Technical Writing & Presentation Guide',
+      url: 'https://owl.purdue.edu/owl/subject_specific_writing/professional_technical_writing/',
+      notes: 'Structure, concise reports, and slide formatting tips.',
       addedBy: 'seed-admin',
       addedByName: 'Om Chandra',
       createdAtMs: now - 2 * 86400_000,
@@ -622,22 +677,22 @@ export function createSeedState() {
       branch: 'Chemical Engineering',
       year: '1st Year',
       category: 'Subject / Vault',
-      subject: 'Add PYQ section for Applied Physics II Endsems',
-      message: 'Seniors shared the 2023–2025 Applied Physics II endsem folder link. I have added the question bank link inside the Notes Library.',
+      subject: 'Add PYQ section for Physics I Endsems',
+      message: 'Seniors shared the 2023–2025 Physics I endsem folder link. I have added the question bank link inside the Notes Library.',
       status: 'resolved',
-      adminReply: 'Great, thanks! Students can access it under Notes → Applied Physics II → PYQ.',
+      adminReply: 'Great, thanks! Students can access it under Notes → Physics I → PYQ.',
       createdAtMs: now - 2 * 86400_000,
       updatedAtMs: now - 1 * 86400_000,
     },
   ];
 
   const studyLogs: StudyLogEntry[] = [
-    { id: 'log-1', subjectId: 'sub-ch102', minutes: 75, date: addDaysStr(0), createdAtMs: now - 3 * 3600_000 },
+    { id: 'log-1', subjectId: 'sub-ee101', minutes: 75, date: addDaysStr(0), createdAtMs: now - 3 * 3600_000 },
     { id: 'log-2', subjectId: 'sub-ma102', minutes: 100, date: addDaysStr(-1), createdAtMs: now - 24 * 3600_000 },
-    { id: 'log-3', subjectId: 'sub-ph102', minutes: 50, date: addDaysStr(-2), createdAtMs: now - 48 * 3600_000 },
-    { id: 'log-4', subjectId: 'sub-cs102', minutes: 75, date: addDaysStr(-3), createdAtMs: now - 72 * 3600_000 },
-    { id: 'log-5', subjectId: 'sub-ch102', minutes: 50, date: addDaysStr(-4), createdAtMs: now - 96 * 3600_000 },
-    { id: 'log-6', subjectId: 'sub-cy102', minutes: 60, date: addDaysStr(-5), createdAtMs: now - 120 * 3600_000 },
+    { id: 'log-3', subjectId: 'sub-ph101', minutes: 50, date: addDaysStr(-2), createdAtMs: now - 48 * 3600_000 },
+    { id: 'log-4', subjectId: 'sub-hs101', minutes: 75, date: addDaysStr(-3), createdAtMs: now - 72 * 3600_000 },
+    { id: 'log-5', subjectId: 'sub-ee101', minutes: 50, date: addDaysStr(-4), createdAtMs: now - 96 * 3600_000 },
+    { id: 'log-6', subjectId: 'sub-ch101', minutes: 60, date: addDaysStr(-5), createdAtMs: now - 120 * 3600_000 },
   ];
 
   return {

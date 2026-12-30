@@ -12,12 +12,14 @@ import {
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import type {
   AdminRequest,
   AdminRequestStatus,
+  AdminUserRecord,
   Announcement,
   AttendanceRecord,
   AttendanceStatus,
@@ -29,6 +31,7 @@ import type {
   ClassMemberRole,
   CrAllowlistEntry,
   ExtraClassSession,
+  PersonalTimeBlock,
   Poll,
   PollVote,
   ScheduleSlot,
@@ -36,9 +39,10 @@ import type {
   SubjectBaseline,
   SubjectResource,
   UserRole,
+  WorkspaceAllowlistEntry,
 } from '../types/domain';
 import {
-  BOOTSTRAPPED_ADMIN_EMAIL,
+  BOOTSTRAPPED_ADMIN_EMAILS,
   db,
   handleFirestoreError,
   OperationType,
@@ -55,6 +59,10 @@ export function emailToCrAllowId(email: string): string {
   return `cr_${email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_')}`.slice(0, 128);
 }
 
+export function emailToWorkspaceAllowId(email: string): string {
+  return `ws_${email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_')}`.slice(0, 128);
+}
+
 export async function ensureUserDocsOnSignIn(
   user: User
 ): Promise<{
@@ -69,17 +77,40 @@ export async function ensureUserDocsOnSignIn(
   const email = (user.email ?? '').toLowerCase();
   const displayName = (user.displayName || email.split('@')[0] || 'Student').slice(0, 100);
   const isBootstrappedAdmin =
-    user.emailVerified && email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+    user.emailVerified &&
+    (BOOTSTRAPPED_ADMIN_EMAILS as readonly string[]).includes(email);
 
+  let existingDisplayName = displayName;
   let existingRollNo = '';
   let existingBranch = '';
   let existingYear = '';
   let onboardingCompleted = isBootstrappedAdmin;
 
+  const isTransientOffline = (err: unknown): boolean => {
+    const msg = err instanceof Error ? err.message : String(err);
+    return (
+      msg.includes('the client is offline') ||
+      msg.includes('unavailable') ||
+      msg.includes('Could not reach Cloud Firestore backend')
+    );
+  };
+
   try {
     const userRef = doc(db, 'users', uid);
-    const snap = await getDoc(userRef);
-    if (!snap.exists()) {
+    let snap;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        snap = await getDoc(userRef);
+        break;
+      } catch (err) {
+        if (isTransientOffline(err) && attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (!snap || !snap.exists()) {
       await setDoc(userRef, {
         uid,
         email: email.slice(0, 200),
@@ -93,6 +124,7 @@ export async function ensureUserDocsOnSignIn(
       });
     } else {
       const data = snap.data();
+      existingDisplayName = String(data.displayName || displayName).slice(0, 100);
       existingRollNo = String(data.rollNo ?? '');
       existingBranch = String(data.branch ?? '');
       existingYear = String(data.year ?? '');
@@ -129,7 +161,7 @@ export async function ensureUserDocsOnSignIn(
     if (!roleSnap.exists()) {
       await setDoc(roleRef, {
         uid,
-        displayName,
+        displayName: existingDisplayName,
         rollNo: existingRollNo,
         role: resolvedRole,
         assignedBy: uid,
@@ -138,6 +170,13 @@ export async function ensureUserDocsOnSignIn(
     } else {
       const storedRole = roleSnap.data().role as UserRole;
       resolvedRole = isBootstrappedAdmin ? 'admin' : storedRole;
+      if (isBootstrappedAdmin && storedRole !== 'admin') {
+        await updateDoc(roleRef, {
+          role: 'admin',
+          assignedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `classRoles/${uid}`);
@@ -151,7 +190,7 @@ export async function ensureUserDocsOnSignIn(
   return {
     role: resolvedRole,
     rollNo: existingRollNo,
-    displayName,
+    displayName: existingDisplayName,
     branch: existingBranch,
     year: existingYear,
     onboardingCompleted,
@@ -205,6 +244,7 @@ export async function fetchClassSnapshot(uid: string) {
         startDate: d.startDate,
         endDate: d.endDate,
         thresholdPercent: d.thresholdPercent,
+        chatRetentionDays: typeof d.chatRetentionDays === 'number' ? d.chatRetentionDays : 7,
         updatedBy: d.updatedBy,
         updatedAtMs: toMs(d.updatedAt),
       };
@@ -229,7 +269,7 @@ export async function fetchClassSnapshot(uid: string) {
           createdBy: d.createdBy,
         } as Subject;
       })
-      .sort((a, b) => a.code.localeCompare(b.code));
+      .sort((a, b) => a.name.localeCompare(b.name));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'subjects');
   }
@@ -238,6 +278,7 @@ export async function fetchClassSnapshot(uid: string) {
     const q = query(
       collection(db, 'scheduleSlots'),
       where('dayOfWeek', '>=', 1),
+      where('dayOfWeek', '<=', 6),
       limit(150)
     );
     const snap = await getDocs(q);
@@ -456,37 +497,110 @@ export async function initializeCloudDefaults(uid: string): Promise<void> {
       startDate,
       endDate,
       thresholdPercent: 75,
+      chatRetentionDays: 7,
       updatedBy: uid,
       updatedAt: serverTimestamp(),
     });
     for (const s of DEFAULT_SUBJECTS) {
-      await setDoc(doc(db, 'subjects', s.id), {
-        code: s.code,
-        name: s.name,
-        faculty: s.faculty,
-        credits: s.credits,
-        colorKey: s.colorKey,
-        createdBy: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const ref = doc(db, 'subjects', s.id);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        await updateDoc(ref, {
+          code: s.code,
+          name: s.name,
+          faculty: s.faculty,
+          credits: s.credits,
+          colorKey: s.colorKey,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          code: s.code,
+          name: s.name,
+          faculty: s.faculty,
+          credits: s.credits,
+          colorKey: s.colorKey,
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
     }
     for (const slot of DEFAULT_SLOTS) {
-      await setDoc(doc(db, 'scheduleSlots', slot.id), {
-        dayOfWeek: slot.dayOfWeek,
-        startTime: slot.startTime,
-        endTime: slot.endTime,
-        subjectId: slot.subjectId,
-        room: slot.room,
-        sessionType: slot.sessionType,
-        createdBy: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const ref = doc(db, 'scheduleSlots', slot.id);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        await updateDoc(ref, {
+          dayOfWeek: slot.dayOfWeek,
+          startTime: slot.startTime,
+          endTime: slot.endTime,
+          subjectId: slot.subjectId,
+          room: slot.room,
+          sessionType: slot.sessionType,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          dayOfWeek: slot.dayOfWeek,
+          startTime: slot.startTime,
+          endTime: slot.endTime,
+          subjectId: slot.subjectId,
+          room: slot.room,
+          sessionType: slot.sessionType,
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'classConfig/main');
   }
+}
+
+export async function addDefaultLabsToCloud(uid: string): Promise<number> {
+  const defaultLabs = DEFAULT_SUBJECTS.filter((s) => s.id.endsWith('-lab'));
+  const defaultLabSlots = DEFAULT_SLOTS.filter((slot) => slot.sessionType === 'Lab');
+  let added = 0;
+  try {
+    for (const s of defaultLabs) {
+      const ref = doc(db, 'subjects', s.id);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, {
+          code: s.code,
+          name: s.name,
+          faculty: s.faculty,
+          credits: s.credits,
+          colorKey: s.colorKey,
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        added += 1;
+      }
+    }
+    for (const slot of defaultLabSlots) {
+      const ref = doc(db, 'scheduleSlots', slot.id);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, {
+          dayOfWeek: slot.dayOfWeek,
+          startTime: slot.startTime,
+          endTime: slot.endTime,
+          subjectId: slot.subjectId,
+          room: slot.room,
+          sessionType: slot.sessionType,
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'subjects');
+  }
+  return added;
 }
 
 export async function saveAttendanceMark(
@@ -519,6 +633,78 @@ export async function saveAttendanceMark(
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function saveAttendanceMarksBatch(
+  uid: string,
+  items: Array<{
+    date: string;
+    slotId: string;
+    subjectId: string;
+    status: AttendanceStatus;
+  }>
+): Promise<void> {
+  if (items.length === 0) return;
+  const CHUNK_SIZE = 400;
+  try {
+    for (let i = 0; i < items.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      const chunk = items.slice(i, i + CHUNK_SIZE);
+      for (const item of chunk) {
+        const recordId = `${item.date}_${item.slotId}`;
+        const ref = doc(db, 'users', uid, 'attendance', recordId);
+        batch.set(ref, {
+          userId: uid,
+          date: item.date,
+          slotId: item.slotId,
+          subjectId: item.subjectId,
+          status: item.status,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/attendance`);
+  }
+}
+
+export async function restoreAttendanceMarksBatch(
+  uid: string,
+  items: Array<{
+    date: string;
+    slotId: string;
+    subjectId: string;
+    status: AttendanceStatus | null;
+  }>
+): Promise<void> {
+  if (items.length === 0) return;
+  const CHUNK_SIZE = 400;
+  try {
+    for (let i = 0; i < items.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      const chunk = items.slice(i, i + CHUNK_SIZE);
+      for (const item of chunk) {
+        const recordId = `${item.date}_${item.slotId}`;
+        const ref = doc(db, 'users', uid, 'attendance', recordId);
+        if (item.status === null) {
+          batch.delete(ref);
+        } else {
+          batch.set(ref, {
+            userId: uid,
+            date: item.date,
+            slotId: item.slotId,
+            subjectId: item.subjectId,
+            status: item.status,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/attendance`);
   }
 }
 
@@ -556,35 +742,91 @@ export async function saveSubjectBaseline(
 
 export async function saveClassConfig(uid: string, config: ClassConfig): Promise<void> {
   try {
-    await setDoc(doc(db, 'classConfig', 'main'), {
-      semesterName: config.semesterName.slice(0, 100),
-      department: config.department.slice(0, 120),
-      institute: config.institute.slice(0, 120),
-      batchSize: Math.max(1, Math.min(500, Math.round(config.batchSize))),
-      startDate: config.startDate,
-      endDate: config.endDate,
-      thresholdPercent: Math.max(50, Math.min(95, Math.round(config.thresholdPercent))),
-      updatedBy: uid,
-      updatedAt: serverTimestamp(),
-    });
+    const retention =
+      typeof config.chatRetentionDays === 'number'
+        ? Math.max(0, Math.min(365, Math.round(config.chatRetentionDays)))
+        : 7;
+    const ref = doc(db, 'classConfig', 'main');
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const existing = snap.data();
+      const patch: Record<string, unknown> = {
+        semesterName: config.semesterName.slice(0, 100),
+        department: config.department.slice(0, 120),
+        institute: config.institute.slice(0, 120),
+        batchSize: Math.max(1, Math.min(500, Math.round(config.batchSize))),
+        startDate: config.startDate,
+        endDate: config.endDate,
+        thresholdPercent: Math.max(50, Math.min(95, Math.round(config.thresholdPercent))),
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      };
+      if (existing.chatRetentionDays !== retention) {
+        patch.chatRetentionDays = retention;
+      }
+      await updateDoc(ref, patch);
+    } else {
+      await setDoc(ref, {
+        semesterName: config.semesterName.slice(0, 100),
+        department: config.department.slice(0, 120),
+        institute: config.institute.slice(0, 120),
+        batchSize: Math.max(1, Math.min(500, Math.round(config.batchSize))),
+        startDate: config.startDate,
+        endDate: config.endDate,
+        thresholdPercent: Math.max(50, Math.min(95, Math.round(config.thresholdPercent))),
+        chatRetentionDays: retention,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'classConfig/main');
   }
 }
 
-export async function saveSubjectDoc(uid: string, subject: Subject): Promise<void> {
-  const path = `subjects/${subject.id}`;
+export async function saveChatRetentionDays(
+  uid: string,
+  days: number
+): Promise<void> {
+  const safeDays = Math.max(0, Math.min(365, Math.round(days)));
+  const ref = doc(db, 'classConfig', 'main');
   try {
-    await setDoc(doc(db, 'subjects', subject.id), {
-      code: subject.code.slice(0, 20),
-      name: subject.name.slice(0, 120),
-      faculty: subject.faculty.slice(0, 100),
-      credits: Math.max(0, Math.min(10, Number(subject.credits))),
-      colorKey: subject.colorKey,
-      createdBy: uid,
-      createdAt: serverTimestamp(),
+    await updateDoc(ref, {
+      chatRetentionDays: safeDays,
+      updatedBy: uid,
       updatedAt: serverTimestamp(),
     });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'classConfig/main');
+  }
+}
+
+export async function saveSubjectDoc(uid: string, subject: Subject): Promise<void> {
+  const path = `subjects/${subject.id}`;
+  const ref = doc(db, 'subjects', subject.id);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        code: subject.code.slice(0, 20),
+        name: subject.name.slice(0, 120),
+        faculty: subject.faculty.slice(0, 100),
+        credits: Math.max(0, Math.min(10, Number(subject.credits))),
+        colorKey: subject.colorKey,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        code: subject.code.slice(0, 20),
+        name: subject.name.slice(0, 120),
+        faculty: subject.faculty.slice(0, 100),
+        credits: Math.max(0, Math.min(10, Number(subject.credits))),
+        colorKey: subject.colorKey,
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -600,18 +842,32 @@ export async function deleteSubjectDoc(subjectId: string): Promise<void> {
 
 export async function saveScheduleSlotDoc(uid: string, slot: ScheduleSlot): Promise<void> {
   const path = `scheduleSlots/${slot.id}`;
+  const ref = doc(db, 'scheduleSlots', slot.id);
   try {
-    await setDoc(doc(db, 'scheduleSlots', slot.id), {
-      dayOfWeek: slot.dayOfWeek,
-      startTime: slot.startTime,
-      endTime: slot.endTime,
-      subjectId: slot.subjectId,
-      room: slot.room.slice(0, 40),
-      sessionType: slot.sessionType,
-      createdBy: uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        dayOfWeek: slot.dayOfWeek,
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+        subjectId: slot.subjectId,
+        room: slot.room.slice(0, 40),
+        sessionType: slot.sessionType,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        dayOfWeek: slot.dayOfWeek,
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+        subjectId: slot.subjectId,
+        room: slot.room.slice(0, 40),
+        sessionType: slot.sessionType,
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -1077,17 +1333,30 @@ export async function saveCalendarEventDoc(
       ? doc(db, 'calendarEvents', ev.id)
       : doc(db, 'users', uid, 'personalEvents', ev.id);
   try {
-    await setDoc(ref, {
-      title: ev.title.slice(0, 140),
-      startDate: ev.startDate,
-      endDate: ev.endDate >= ev.startDate ? ev.endDate : ev.startDate,
-      kind: ev.kind,
-      subjectId: ev.subjectId.slice(0, 128),
-      description: ev.description.slice(0, 500),
-      ownerId: uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        title: ev.title.slice(0, 140),
+        startDate: ev.startDate,
+        endDate: ev.endDate >= ev.startDate ? ev.endDate : ev.startDate,
+        kind: ev.kind,
+        subjectId: ev.subjectId.slice(0, 128),
+        description: ev.description.slice(0, 500),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        title: ev.title.slice(0, 140),
+        startDate: ev.startDate,
+        endDate: ev.endDate >= ev.startDate ? ev.endDate : ev.startDate,
+        kind: ev.kind,
+        subjectId: ev.subjectId.slice(0, 128),
+        description: ev.description.slice(0, 500),
+        ownerId: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `${colPath}/${ev.id}`);
   }
@@ -1132,6 +1401,8 @@ export async function fetchChecklistTasks(uid: string): Promise<ChecklistTask[]>
           title: d.title,
           subjectId: d.subjectId,
           dueDate: d.dueDate,
+          scheduledTime: typeof d.scheduledTime === 'string' ? d.scheduledTime : '',
+          endTime: typeof d.endTime === 'string' ? d.endTime : '',
           completed: Boolean(d.completed),
           priority: d.priority,
           createdAtMs: toMs(d.createdAt),
@@ -1151,12 +1422,16 @@ export async function saveChecklistTaskDoc(
 ): Promise<void> {
   const path = `users/${uid}/tasks/${task.id}`;
   const ref = doc(db, 'users', uid, 'tasks', task.id);
+  const scheduledTime = task.scheduledTime?.trim() || '';
+  const endTime = task.endTime?.trim() || '';
   try {
     if (isExisting) {
       await updateDoc(ref, {
         title: task.title.slice(0, 180),
         subjectId: task.subjectId.slice(0, 128),
         dueDate: task.dueDate,
+        scheduledTime,
+        endTime,
         completed: Boolean(task.completed),
         priority: task.priority,
         updatedAt: serverTimestamp(),
@@ -1167,6 +1442,8 @@ export async function saveChecklistTaskDoc(
         title: task.title.slice(0, 180),
         subjectId: task.subjectId.slice(0, 128),
         dueDate: task.dueDate,
+        scheduledTime,
+        endTime,
         completed: Boolean(task.completed),
         priority: task.priority,
         createdAt: serverTimestamp(),
@@ -1182,6 +1459,85 @@ export async function deleteChecklistTaskDoc(uid: string, taskId: string): Promi
   const path = `users/${uid}/tasks/${taskId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'tasks', taskId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+// -------- Personal Time Blocks (Schedule) --------
+
+export async function fetchPersonalBlocks(uid: string): Promise<PersonalTimeBlock[]> {
+  const path = `users/${uid}/personalBlocks`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'personalBlocks'),
+      where('userId', '==', uid),
+      limit(200)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          userId: d.userId,
+          title: d.title,
+          date: d.date,
+          startTime: d.startTime,
+          endTime: d.endTime,
+          note: String(d.note ?? ''),
+          colorIndex: Number(d.colorIndex ?? 0),
+          createdAtMs: toMs(d.createdAt),
+        } as PersonalTimeBlock;
+      })
+      .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export async function savePersonalBlockDoc(
+  uid: string,
+  block: Omit<PersonalTimeBlock, 'createdAtMs'>,
+  isExisting = false
+): Promise<void> {
+  const path = `users/${uid}/personalBlocks/${block.id}`;
+  const ref = doc(db, 'users', uid, 'personalBlocks', block.id);
+  const safeColor = Math.max(0, Math.min(4, Math.round(block.colorIndex || 0)));
+  try {
+    if (isExisting) {
+      await updateDoc(ref, {
+        title: block.title.trim().slice(0, 120),
+        date: block.date,
+        startTime: block.startTime,
+        endTime: block.endTime,
+        note: block.note.trim().slice(0, 400),
+        colorIndex: safeColor,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        userId: uid,
+        title: block.title.trim().slice(0, 120),
+        date: block.date,
+        startTime: block.startTime,
+        endTime: block.endTime,
+        note: block.note.trim().slice(0, 400),
+        colorIndex: safeColor,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deletePersonalBlockDoc(uid: string, blockId: string): Promise<void> {
+  const path = `users/${uid}/personalBlocks/${blockId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'personalBlocks', blockId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -1315,6 +1671,113 @@ export async function deleteCrAllowlistDoc(allowId: string): Promise<void> {
   }
 }
 
+// -------- Google Calendar & Tasks Access Allowlist (Admin only) --------
+
+export function subscribeOwnWorkspaceAccess(
+  email: string,
+  onChange: (allowed: boolean) => void
+): Unsubscribe {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) {
+    onChange(false);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'workspaceAllowlist'),
+    where('email', '==', normalized),
+    limit(1)
+  );
+  return onSnapshot(
+    q,
+    (snap) => onChange(!snap.empty),
+    () => onChange(false)
+  );
+}
+
+export async function fetchWorkspaceAllowlist(): Promise<WorkspaceAllowlistEntry[]> {
+  const path = 'workspaceAllowlist';
+  try {
+    const q = query(collection(db, path), limit(200));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          email: String(d.email ?? ''),
+          label: String(d.label ?? ''),
+          addedBy: String(d.addedBy ?? ''),
+          createdAtMs: toMs(d.createdAt),
+        } as WorkspaceAllowlistEntry;
+      })
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export async function saveWorkspaceAllowlistDoc(
+  adminUid: string,
+  email: string,
+  label: string
+): Promise<WorkspaceAllowlistEntry> {
+  const normalized = email.trim().toLowerCase().slice(0, 200);
+  const safeLabel = label.trim().slice(0, 80);
+  const id = emailToWorkspaceAllowId(normalized);
+  const path = `workspaceAllowlist/${id}`;
+  try {
+    await setDoc(doc(db, 'workspaceAllowlist', id), {
+      email: normalized,
+      label: safeLabel,
+      addedBy: adminUid,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+  return {
+    id,
+    email: normalized,
+    label: safeLabel,
+    addedBy: adminUid,
+    createdAtMs: Date.now(),
+  };
+}
+
+export async function deleteWorkspaceAllowlistDoc(allowId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'workspaceAllowlist', allowId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `workspaceAllowlist/${allowId}`);
+  }
+}
+
+export async function fetchAllUsersForAdmin(): Promise<AdminUserRecord[]> {
+  const path = 'users';
+  try {
+    const q = query(collection(db, path), limit(200));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          uid: String(d.uid ?? docSnap.id),
+          email: String(d.email ?? '').toLowerCase(),
+          displayName: String(d.displayName ?? 'Student'),
+          rollNo: String(d.rollNo ?? ''),
+          branch: String(d.branch ?? ''),
+          year: String(d.year ?? ''),
+          onboardingCompleted: Boolean(d.onboardingCompleted),
+        } as AdminUserRecord;
+      })
+      .sort((a, b) => a.displayName.localeCompare(b.displayName));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+    return [];
+  }
+}
+
 // -------- Request to Admin Inbox --------
 
 export function subscribeAdminRequests(
@@ -1404,4 +1867,131 @@ export async function deleteAdminRequestDoc(requestId: string): Promise<void> {
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `adminRequests/${requestId}`);
   }
+}
+
+export function subscribeClassConfig(
+  onData: (config: ClassConfig | null) => void
+): Unsubscribe {
+  const path = 'classConfig/main';
+  return onSnapshot(
+    doc(db, 'classConfig', 'main'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const d = snap.data();
+      onData({
+        semesterName: d.semesterName,
+        department: d.department,
+        institute: d.institute,
+        batchSize: d.batchSize,
+        startDate: d.startDate,
+        endDate: d.endDate,
+        thresholdPercent: d.thresholdPercent,
+        chatRetentionDays: typeof d.chatRetentionDays === 'number' ? d.chatRetentionDays : 7,
+        updatedBy: d.updatedBy,
+        updatedAtMs: toMs(d.updatedAt),
+      });
+    },
+    (error) => handleFirestoreError(error, OperationType.GET, path)
+  );
+}
+
+export function subscribeSubjects(onData: (items: Subject[]) => void): Unsubscribe {
+  const path = 'subjects';
+  const q = query(collection(db, path), where('credits', '>=', 0), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            code: d.code,
+            name: d.name,
+            faculty: d.faculty,
+            credits: d.credits,
+            colorKey: d.colorKey,
+            createdBy: d.createdBy,
+          } as Subject;
+        })
+        .sort((a, b) => a.name.localeCompare(b.name));
+      onData(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export function subscribeScheduleSlots(
+  onData: (items: ScheduleSlot[]) => void
+): Unsubscribe {
+  const path = 'scheduleSlots';
+  const q = query(
+    collection(db, path),
+    where('dayOfWeek', '>=', 1),
+    where('dayOfWeek', '<=', 6),
+    limit(150)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          dayOfWeek: d.dayOfWeek,
+          startTime: d.startTime,
+          endTime: d.endTime,
+          subjectId: d.subjectId,
+          room: d.room,
+          sessionType: d.sessionType,
+          createdBy: d.createdBy,
+        } as ScheduleSlot;
+      });
+      onData(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export function subscribeSubjectResources(
+  onData: (items: SubjectResource[]) => void
+): Unsubscribe {
+  const path = 'subjectResources';
+  const q = query(
+    collection(db, path),
+    where('category', 'in', [
+      'Class Notes',
+      'PYQ',
+      'Extra Materials',
+      'Links',
+      'Images & Videos',
+    ]),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            subjectId: d.subjectId,
+            category: d.category,
+            title: d.title,
+            url: d.url,
+            notes: d.notes,
+            addedBy: d.addedBy,
+            addedByName: d.addedByName,
+            createdAtMs: toMs(d.createdAt),
+          } as SubjectResource;
+        })
+        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onData(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
 }

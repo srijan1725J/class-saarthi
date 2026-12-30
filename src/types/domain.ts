@@ -38,8 +38,21 @@ export interface ClassConfig {
   startDate: string; // YYYY-MM-DD
   endDate: string; // YYYY-MM-DD
   thresholdPercent: number; // 75
+  chatRetentionDays?: number; // 0 = never expire, default 7
   updatedBy: string;
   updatedAtMs: number;
+}
+
+export interface PersonalTimeBlock {
+  id: string;
+  userId: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  startTime: string; // HH:MM
+  endTime: string; // HH:MM
+  note: string;
+  colorIndex: number; // 0..4
+  createdAtMs: number;
 }
 
 export interface Subject {
@@ -240,6 +253,8 @@ export interface ChecklistTask {
   title: string;
   subjectId: string; // '' optional
   dueDate: string; // '' or YYYY-MM-DD
+  scheduledTime?: string; // '' or HH:MM
+  endTime?: string; // '' or HH:MM
   completed: boolean;
   priority: TaskPriority;
   createdAtMs: number;
@@ -272,6 +287,24 @@ export interface CrAllowlistEntry {
   createdAtMs: number;
 }
 
+export interface WorkspaceAllowlistEntry {
+  id: string;
+  email: string;
+  label: string;
+  addedBy: string;
+  createdAtMs: number;
+}
+
+export interface AdminUserRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  rollNo: string;
+  branch: string;
+  year: string;
+  onboardingCompleted: boolean;
+}
+
 export type AdminRequestCategory =
   | 'Feature Request'
   | 'General'
@@ -299,12 +332,14 @@ export interface AdminRequest {
   updatedAtMs: number;
 }
 
+export type PomodoroMode = 'focus' | 'short' | 'long';
+
 export type NavTab =
   | 'overview'
-  | 'study'
   | 'calendar'
   | 'attendance'
   | 'documents'
   | 'schedule'
   | 'announcements'
-  | 'settings';
+  | 'settings'
+  | 'admin';

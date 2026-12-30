@@ -21,7 +21,6 @@ const COLOR_OPTIONS: Array<{ id: SubjectColorKey; label: string; swatch: string 
 ];
 
 export function SubjectModal({ open, editing, onClose, onSave }: SubjectModalProps) {
-  const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [faculty, setFaculty] = useState('');
   const [credits, setCredits] = useState('3');
@@ -31,13 +30,11 @@ export function SubjectModal({ open, editing, onClose, onSave }: SubjectModalPro
 
   useEffect(() => {
     if (editing) {
-      setCode(editing.code);
       setName(editing.name);
       setFaculty(editing.faculty);
       setCredits(String(editing.credits));
       setColorKey(editing.colorKey);
     } else {
-      setCode('');
       setName('');
       setFaculty('');
       setCredits('3');
@@ -51,24 +48,30 @@ export function SubjectModal({ open, editing, onClose, onSave }: SubjectModalPro
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
-    const cleanCode = code.trim().toUpperCase();
     const cleanName = name.trim();
     const numCredits = Number(credits);
 
-    if (cleanCode.length < 2 || cleanCode.length > 20) {
-      setError('Subject code must be 2 to 20 characters (e.g. CH104).');
-      return;
-    }
     if (cleanName.length < 2 || cleanName.length > 120) {
       setError('Subject name must be at least 2 characters.');
       return;
     }
+
+    const derivedFromName = cleanName
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '')
+      .slice(0, 12);
+    const cleanCode =
+      editing?.code && editing.code.trim().length >= 2
+        ? editing.code.trim().toUpperCase().slice(0, 20)
+        : derivedFromName.length >= 2
+        ? derivedFromName
+        : `SUB${Date.now().toString(36).toUpperCase()}`.slice(0, 20);
     if (!Number.isFinite(numCredits) || numCredits < 0 || numCredits > 10) {
       setError('Credits must be between 0 and 10.');
       return;
     }
 
-    const id = editing?.id || `sub-${slugifySafeId(cleanCode) || Date.now().toString(36)}`;
+    const id = editing?.id || `sub-${slugifySafeId(cleanName) || Date.now().toString(36)}`;
     setSaving(true);
     try {
       await onSave({
@@ -90,59 +93,53 @@ export function SubjectModal({ open, editing, onClose, onSave }: SubjectModalPro
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/68 backdrop-blur-sm flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="subject-modal-title"
+      onClick={onClose}
     >
-      <div className="glass-panel-strong rounded-3xl w-full max-w-md p-6">
-        <div className="flex items-start justify-between gap-4 mb-4">
-          <h2 id="subject-modal-title" className="text-lg font-semibold text-[#F7F4EF]">
+      <div
+        className="f-card w-full max-w-md p-5 sm:p-6 shadow-2xl"
+        style={{ background: 'var(--card)' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          className="flex items-center justify-between gap-4 pb-3.5 mb-4"
+          style={{ borderBottom: '1px solid var(--line)' }}
+        >
+          <h2 id="subject-modal-title" className="text-lg font-semibold" style={{ color: 'var(--ink)' }}>
             {editing ? 'Edit Subject' : 'Add Subject'}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close subject modal"
-            className="p-2 text-[#9398AC] hover:text-[#F7F4EF] rounded-lg hover:bg-white/[0.07] cursor-pointer"
+            className="f-ic !w-9 !h-9 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-3 gap-3">
-            <label className="col-span-1 block">
-              <span className="block text-xs font-medium text-[#9398AC] mb-1.5">Code</span>
-              <input
-                type="text"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="CH104"
-                maxLength={20}
-                required
-                className="w-full px-3 py-2 text-sm font-mono border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3]"
-              />
-            </label>
-            <label className="col-span-2 block">
-              <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
-                Subject Name
-              </span>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Fluid Mechanics"
-                maxLength={120}
-                required
-                className="w-full px-3 py-2 text-sm border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3]"
-              />
-            </label>
-          </div>
+          <label className="block">
+            <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--mute)' }}>
+              Subject Name
+            </span>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Physics I"
+              maxLength={120}
+              required
+              className="f-input text-sm"
+            />
+          </label>
 
           <div className="grid grid-cols-3 gap-3">
             <label className="col-span-2 block">
-              <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
+              <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--mute)' }}>
                 Faculty (optional)
               </span>
               <input
@@ -151,11 +148,13 @@ export function SubjectModal({ open, editing, onClose, onSave }: SubjectModalPro
                 onChange={(e) => setFaculty(e.target.value)}
                 placeholder="Dr. P. Kulkarni"
                 maxLength={100}
-                className="w-full px-3 py-2 text-sm border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3]"
+                className="f-input text-sm"
               />
             </label>
             <label className="col-span-1 block">
-              <span className="block text-xs font-medium text-[#9398AC] mb-1.5">Credits</span>
+              <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--mute)' }}>
+                Credits
+              </span>
               <input
                 type="number"
                 min={0}
@@ -163,31 +162,36 @@ export function SubjectModal({ open, editing, onClose, onSave }: SubjectModalPro
                 step={0.5}
                 value={credits}
                 onChange={(e) => setCredits(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3]"
+                className="f-input text-sm font-mono tabular-nums"
               />
             </label>
           </div>
 
           <div>
-            <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
+            <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--mute)' }}>
               Color Accent
             </span>
-            <div className="flex flex-wrap gap-2">
-              {COLOR_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setColorKey(opt.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
-                    colorKey === opt.id
-                      ? 'border-[#38B2A3] bg-[#38B2A3]/15 text-[#F7F4EF]'
-                      : 'border-white/[0.08] text-[#9398AC] hover:bg-white/[0.07]'
-                  }`}
-                >
-                  <span className={`w-2.5 h-2.5 rounded-sm ${opt.swatch}`} aria-hidden="true" />
-                  {opt.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Color accent">
+              {COLOR_OPTIONS.map((opt) => {
+                const active = colorKey === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setColorKey(opt.id)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-full transition-colors cursor-pointer"
+                    style={{
+                      background: active ? 'var(--grad)' : 'var(--well)',
+                      color: active ? 'var(--on)' : 'var(--mute)',
+                      border: active ? '1px solid transparent' : '1px solid var(--line)',
+                    }}
+                  >
+                    <span className={`w-2.5 h-2.5 rounded-full ${opt.swatch}`} aria-hidden="true" />
+                    {opt.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -197,18 +201,21 @@ export function SubjectModal({ open, editing, onClose, onSave }: SubjectModalPro
             </p>
           )}
 
-          <div className="flex items-center justify-end gap-3 pt-2 border-t border-white/[0.08]">
+          <div
+            className="flex items-center justify-end gap-2 pt-3"
+            style={{ borderTop: '1px solid var(--line)' }}
+          >
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-[#9398AC] hover:text-[#F7F4EF] hover:bg-white/[0.07] rounded-lg cursor-pointer"
+              className="f-btn !min-h-[38px] text-xs"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 text-sm font-semibold text-[#071312] bg-[#38B2A3] rounded-lg hover:bg-[#49C2B3] disabled:opacity-50 cursor-pointer"
+              className="f-btn f-btn-hot !min-h-[38px] text-xs disabled:opacity-50"
             >
               {saving ? 'Saving...' : editing ? 'Save Changes' : 'Add Subject'}
             </button>

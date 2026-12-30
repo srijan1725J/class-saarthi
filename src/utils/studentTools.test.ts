@@ -109,7 +109,7 @@ test('tallyPollVotes calculates single-choice and multi-choice counts correctly'
 test('isSafeResourceUrl permits https, http, and local /assets/ and rejects javascript:', () => {
   assert.equal(isSafeResourceUrl('https://drive.google.com/file/d/123'), true);
   assert.equal(isSafeResourceUrl('http://nitrr.ac.in/syllabus'), true);
-  assert.equal(isSafeResourceUrl('/assets/aistudio/UG_SPRING_2027_3fac9cfd.pdf'), true);
+  assert.equal(isSafeResourceUrl('/assets/aistudio/SPRING_2027_New.pdf'), true);
   assert.equal(isSafeResourceUrl('javascript:alert(1)'), false);
   assert.equal(isSafeResourceUrl('data:text/html,<script>alert(1)</script>'), false);
 });
@@ -127,7 +127,7 @@ test('extractYouTubeVideoId and getResourcePreviewInfo detect videos, PDFs, driv
   assert.equal(extractYouTubeVideoId('https://youtu.be/sBNsM2-fkTw'), 'sBNsM2-fkTw');
   assert.equal(getResourcePreviewInfo('https://www.youtube.com/watch?v=RF778F-D6p8').kind, 'youtube');
   assert.equal(
-    getResourcePreviewInfo('/assets/aistudio/UG_SPRING_2027_3fac9cfd.pdf').kind,
+    getResourcePreviewInfo('/assets/aistudio/SPRING_2027_New.pdf').kind,
     'pdf'
   );
   assert.equal(
@@ -200,9 +200,9 @@ test('aggregateWeeklyStudyHours sums past 7 days and sorts by subject', () => {
 });
 
 test('getResourceDownloadInfo resolves direct PDFs, Drive downloads, and rejects unsafe URLs', () => {
-  const local = getResourceDownloadInfo('/assets/aistudio/UG_SPRING_2027_3fac9cfd.pdf', 'Academic Calendar');
+  const local = getResourceDownloadInfo('/assets/aistudio/SPRING_2027_New.pdf', 'Academic Calendar');
   assert.ok(local);
-  assert.equal(local.url, '/assets/aistudio/UG_SPRING_2027_3fac9cfd.pdf');
+  assert.equal(local.url, '/assets/aistudio/SPRING_2027_New.pdf');
   assert.equal(local.canUseDownloadAttr, true);
 
   const drive = getResourceDownloadInfo('https://drive.google.com/file/d/xyz987ABC/view?usp=sharing', 'CH102 Unit 1');

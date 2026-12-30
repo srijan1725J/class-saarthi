@@ -36,7 +36,7 @@ export function SpotlightCard({
         setPos((p) => ({ ...p, active: false }));
         onMouseLeave?.(e);
       }}
-      className={`relative overflow-hidden glass-panel glass-panel-hover ${className}`}
+      className={`relative overflow-hidden f-card ${className}`}
       {...rest}
     >
       {/* Subtle cursor-tracking warm spotlight glow */}

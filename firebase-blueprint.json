@@ -43,6 +43,7 @@
         "startDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
         "endDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
         "thresholdPercent": { "type": "number" },
+        "chatRetentionDays": { "type": "number" },
         "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -221,12 +222,31 @@
         "title": { "type": "string", "minLength": 1, "maxLength": 180 },
         "subjectId": { "type": "string", "minLength": 0, "maxLength": 128 },
         "dueDate": { "type": "string", "minLength": 0, "maxLength": 10 },
+        "scheduledTime": { "type": "string", "minLength": 0, "maxLength": 5 },
+        "endTime": { "type": "string", "minLength": 0, "maxLength": 5 },
         "completed": { "type": "boolean" },
         "priority": { "type": "string", "enum": ["normal", "high"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "title", "subjectId", "dueDate", "completed", "priority", "createdAt", "updatedAt"]
+    },
+    "PersonalTimeBlock": {
+      "title": "PersonalTimeBlock",
+      "description": "Personal time block created by any student, CR, or Admin on the 7-day schedule.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "startTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^\\d{2}:\\d{2}$" },
+        "endTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^\\d{2}:\\d{2}$" },
+        "note": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "colorIndex": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "date", "startTime", "endTime", "note", "colorIndex", "createdAt", "updatedAt"]
     },
     "SubjectResource": {
       "title": "SubjectResource",
@@ -247,6 +267,18 @@
     "CrAllowlistEntry": {
       "title": "CrAllowlistEntry",
       "description": "Pre-authorized Class Representative email managed exclusively by the Admin.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "label": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "addedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "label", "addedBy", "createdAt"]
+    },
+    "WorkspaceAllowlistEntry": {
+      "title": "WorkspaceAllowlistEntry",
+      "description": "Manually approved Google email allowed to connect Google Calendar and Tasks, managed exclusively by the Admin.",
       "type": "object",
       "properties": {
         "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
@@ -303,6 +335,10 @@
       "schema": { "$ref": "#/entities/ChecklistTask" },
       "description": "Personal study checklist items."
     },
+    "/users/{userId}/personalBlocks/{blockId}": {
+      "schema": { "$ref": "#/entities/PersonalTimeBlock" },
+      "description": "Personal time blocks on the 7-day schedule."
+    },
     "/classRoles/{userId}": {
       "schema": { "$ref": "#/entities/ClassRole" },
       "description": "Role directory for Admin, CR, and Student authorization."
@@ -350,6 +386,10 @@
     "/crAllowlist/{allowId}": {
       "schema": { "$ref": "#/entities/CrAllowlistEntry" },
       "description": "Pre-authorized CR emails managed by Admin."
+    },
+    "/workspaceAllowlist/{allowId}": {
+      "schema": { "$ref": "#/entities/WorkspaceAllowlistEntry" },
+      "description": "Manually approved emails allowed to connect Google Calendar and Tasks."
     },
     "/adminRequests/{requestId}": {
       "schema": { "$ref": "#/entities/AdminRequest" },

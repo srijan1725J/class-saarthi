@@ -1,15 +1,53 @@
-import { useState, type FormEvent } from 'react';
-import { Cloud, LogIn, LogOut, Plus, RotateCcw, Shield, Trash2 } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  Bell,
+  BellOff,
+  Calendar,
+  Eye,
+  Lightbulb,
+  LogIn,
+  LogOut,
+  Palette,
+  Shield,
+  Sparkles,
+} from 'lucide-react';
 import type {
   AdminRequest,
   AdminRequestCategory,
   AdminRequestStatus,
-  ClassConfig,
-  ClassMemberRole,
-  CrAllowlistEntry,
   UserRole,
 } from '../types/domain';
+import { STUDY_SCENES, type StudySceneId } from './AmbientBackdrop';
 import { AdminRequestsPanel } from './AdminRequestsPanel';
+
+const BRANCH_OPTIONS = [
+  'Chemical Engineering',
+  'Computer Science & Engineering',
+  'Electrical Engineering',
+  'Electronics & Communication',
+  'Mechanical Engineering',
+  'Civil Engineering',
+  'Metallurgical & Materials',
+  'Mining Engineering',
+  'Biomedical Engineering',
+  'Biotechnology',
+  'Information Technology',
+  'Architecture',
+];
+
+const YEAR_OPTIONS = [
+  '1st Year',
+  '2nd Year',
+  '3rd Year',
+  '4th Year',
+  '5th Year',
+];
+
+const VIEW_MODES: Array<{ id: UserRole; label: string }> = [
+  { id: 'admin', label: 'Admin' },
+  { id: 'cr', label: 'CR' },
+  { id: 'student', label: 'Student' },
+];
 
 interface SettingsViewProps {
   isAuthenticated: boolean;
@@ -18,21 +56,32 @@ interface SettingsViewProps {
   userRollNo: string;
   userBranch: string;
   userYear: string;
+  userPhotoUrl?: string | null;
   currentUserId: string;
   currentRole: UserRole;
-  config: ClassConfig;
-  members: ClassMemberRole[];
-  crAllowlist: CrAllowlistEntry[];
+  isRealAdmin?: boolean;
+  adminViewMode?: UserRole;
+  onChangeAdminViewMode?: (mode: UserRole) => void;
   adminRequests: AdminRequest[];
   canManageClassWide: boolean;
-  hasCloudData: boolean;
+  sceneId?: StudySceneId;
+  onChangeScene?: (sceneId: StudySceneId) => void;
+  showParticles?: boolean;
+  onToggleParticles?: () => void;
+  browserNotifEnabled?: boolean;
+  onToggleBrowserNotif?: () => void;
+  googleAllowed?: boolean;
+  googleConnected?: boolean;
+  onConnectGoogle?: () => void;
+  onOpenAdmin?: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
-  onUpdateProfile: (displayName: string, rollNo: string) => Promise<void> | void;
-  onUpdateConfig: (next: ClassConfig) => Promise<void> | void;
-  onUpdateMemberRole: (member: ClassMemberRole, role: UserRole) => void;
-  onAddCrEmail: (email: string, label: string) => Promise<void> | void;
-  onRemoveCrEmail: (allowId: string) => Promise<void> | void;
+  onUpdateProfile: (
+    displayName: string,
+    rollNo: string,
+    branch: string,
+    year: string
+  ) => Promise<void> | void;
   onCreateAdminRequest: (payload: {
     category: AdminRequestCategory;
     subject: string;
@@ -44,10 +93,7 @@ interface SettingsViewProps {
     adminReply: string
   ) => Promise<void> | void;
   onDeleteAdminRequest: (requestId: string) => Promise<void> | void;
-  onInitializeCloudDefaults: () => Promise<void> | void;
-  onResetLocalDemo: () => void;
-  previewRole: UserRole;
-  onChangePreviewRole: (role: UserRole) => void;
+  onOpenFeatureRequest?: () => void;
 }
 
 export function SettingsView({
@@ -57,136 +103,206 @@ export function SettingsView({
   userRollNo,
   userBranch,
   userYear,
+  userPhotoUrl,
   currentUserId,
   currentRole,
-  config,
-  members,
-  crAllowlist,
+  isRealAdmin = false,
+  adminViewMode = 'admin',
+  onChangeAdminViewMode,
   adminRequests,
   canManageClassWide,
-  hasCloudData,
+  sceneId = 'twilight',
+  onChangeScene,
+  showParticles = true,
+  onToggleParticles,
+  browserNotifEnabled = false,
+  onToggleBrowserNotif,
+  googleAllowed = false,
+  googleConnected = false,
+  onConnectGoogle,
+  onOpenAdmin,
   onSignIn,
   onSignOut,
   onUpdateProfile,
-  onUpdateConfig,
-  onUpdateMemberRole,
-  onAddCrEmail,
-  onRemoveCrEmail,
   onCreateAdminRequest,
   onUpdateAdminRequest,
   onDeleteAdminRequest,
-  onInitializeCloudDefaults,
-  onResetLocalDemo,
-  previewRole,
-  onChangePreviewRole,
+  onOpenFeatureRequest,
 }: SettingsViewProps) {
   const [nameInput, setNameInput] = useState(userName);
   const [rollInput, setRollInput] = useState(userRollNo);
+  const [branchInput, setBranchInput] = useState(userBranch || 'Chemical Engineering');
+  const [yearInput, setYearInput] = useState(userYear || '1st Year');
   const [profileSaved, setProfileSaved] = useState('');
 
-  const [semesterName, setSemesterName] = useState(config.semesterName);
-  const [startDate, setStartDate] = useState(config.startDate);
-  const [endDate, setEndDate] = useState(config.endDate);
-  const [threshold, setThreshold] = useState(String(config.thresholdPercent));
-  const [batchSize, setBatchSize] = useState(String(config.batchSize));
-  const [configSaved, setConfigSaved] = useState('');
-  const [seeding, setSeeding] = useState(false);
+  useEffect(() => {
+    setNameInput(userName);
+    setRollInput(userRollNo);
+    setBranchInput(userBranch || 'Chemical Engineering');
+    setYearInput(userYear || '1st Year');
+  }, [userName, userRollNo, userBranch, userYear]);
 
-  const [crEmail, setCrEmail] = useState('');
-  const [crLabel, setCrLabel] = useState('');
-  const [crError, setCrError] = useState('');
+  const initial = (userName?.trim()?.[0] || 'U').toUpperCase();
+  const branchChoices =
+    branchInput && !BRANCH_OPTIONS.includes(branchInput)
+      ? [branchInput, ...BRANCH_OPTIONS]
+      : BRANCH_OPTIONS;
+  const yearChoices =
+    yearInput && !YEAR_OPTIONS.includes(yearInput)
+      ? [yearInput, ...YEAR_OPTIONS]
+      : YEAR_OPTIONS;
 
   async function handleProfileSubmit(e: FormEvent) {
     e.preventDefault();
     setProfileSaved('');
-    await onUpdateProfile(nameInput.trim() || userName, rollInput.trim());
-    setProfileSaved('Profile updated.');
-  }
-
-  async function handleConfigSubmit(e: FormEvent) {
-    e.preventDefault();
-    setConfigSaved('');
-    await onUpdateConfig({
-      ...config,
-      semesterName: semesterName.trim() || config.semesterName,
-      startDate,
-      endDate,
-      thresholdPercent: Math.max(50, Math.min(95, Number(threshold) || 75)),
-      batchSize: Math.max(1, Math.min(500, Number(batchSize) || 80)),
-      updatedAtMs: Date.now(),
-    });
-    setConfigSaved('Semester settings saved.');
-  }
-
-  async function handleAddCrSubmit(e: FormEvent) {
-    e.preventDefault();
-    setCrError('');
-    const normalized = crEmail.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
-      setCrError('Enter a valid email address.');
-      return;
-    }
-    await onAddCrEmail(normalized, crLabel.trim() || 'Class Representative');
-    setCrEmail('');
-    setCrLabel('');
-  }
-
-  async function handleSeedCloud() {
-    setSeeding(true);
-    try {
-      await onInitializeCloudDefaults();
-    } finally {
-      setSeeding(false);
-    }
+    await onUpdateProfile(
+      nameInput.trim() || userName || 'Student',
+      rollInput.trim(),
+      branchInput.trim(),
+      yearInput.trim()
+    );
+    setProfileSaved('Saved.');
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold text-[#F7F4EF] tracking-tight">
-          Settings
-        </h1>
-        <p className="text-sm text-[#9398AC] mt-1">
-          Your profile, class helpers, requests, and semester dates — kept simple.
-        </p>
+    <div className="space-y-5">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1
+            className="text-2xl sm:text-3xl font-bold tracking-tight leading-none"
+            style={{ fontFamily: 'var(--num)', color: 'var(--ink)' }}
+          >
+            Profile
+          </h1>
+          <p className="text-xs mt-1" style={{ color: 'var(--mute)' }}>
+            Your account, preferences, and messages.
+          </p>
+        </div>
+        {onOpenFeatureRequest && (
+          <button
+            type="button"
+            onClick={onOpenFeatureRequest}
+            className="f-btn text-xs self-start sm:self-auto"
+          >
+            <Lightbulb className="w-3.5 h-3.5" style={{ color: 'var(--sun)' }} aria-hidden="true" />
+            Message Admin
+          </button>
+        )}
       </div>
 
-      {/* Account & Cloud Sync */}
-      <section className="glass-panel rounded-3xl p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <Cloud className="w-5 h-5 text-[#38B2A3] mt-0.5 shrink-0" aria-hidden="true" />
+      {/* Admin View Mode Switcher (only shown to real Admin) */}
+      {isRealAdmin && onChangeAdminViewMode && (
+        <section className="f-card flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span
+              className="w-9 h-9 rounded-2xl flex items-center justify-center shrink-0"
+              style={{ background: 'var(--well)', color: 'var(--sun)' }}
+            >
+              <Eye className="w-4 h-4" aria-hidden="true" />
+            </span>
             <div>
-              <h2 className="text-base font-semibold text-[#F7F4EF]">
-                {isAuthenticated ? 'Cloud Sync Active' : 'Local Preview Mode'}
+              <h2 className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>
+                View mode
               </h2>
-              <p className="text-xs text-[#9398AC] mt-1">
-                {isAuthenticated
-                  ? `Signed in as ${userEmail} · Role: ${currentRole.toUpperCase()}${
-                      currentRole === 'student' && userBranch
-                        ? ` · ${userBranch} (${userYear})`
-                        : ''
-                    }`
-                  : 'Changes stay on this browser until you sign in with Google for live class sync across all 80 students.'}
+              <p className="text-xs" style={{ color: 'var(--mute)' }}>
+                Preview the app as Admin, CR, or Student.
               </p>
+            </div>
+          </div>
+          <div className="f-seg self-start sm:self-auto" role="group" aria-label="View mode">
+            {VIEW_MODES.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                aria-pressed={adminViewMode === m.id}
+                onClick={() => onChangeAdminViewMode(m.id)}
+                className="px-4 min-h-[34px] text-xs"
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Profile Hero & Sign Out */}
+      <section className="f-card">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+          <div className="flex items-center gap-4 min-w-0">
+            <div
+              className="w-16 h-16 rounded-full overflow-hidden text-xl font-bold flex items-center justify-center shrink-0"
+              style={{
+                background: 'var(--well)',
+                color: 'var(--sun)',
+                border: '2px solid var(--sun)',
+              }}
+            >
+              {userPhotoUrl ? (
+                <img
+                  src={userPhotoUrl}
+                  alt={userName || 'User'}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                initial
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2
+                  className="text-xl font-semibold truncate"
+                  style={{ color: 'var(--ink)' }}
+                >
+                  {userName || 'Student'}
+                </h2>
+                <span
+                  className="text-[10.5px] font-semibold uppercase tracking-wider"
+                  style={{ color: 'var(--accent-teal)' }}
+                >
+                  {currentRole}
+                </span>
+              </div>
+              <p className="text-xs mt-0.5 truncate" style={{ color: 'var(--mute)' }}>
+                {isAuthenticated ? userEmail : 'Not signed in'}
+              </p>
+              {(userBranch || userYear || userRollNo) && (
+                <p className="text-xs mt-1" style={{ color: 'var(--ink)' }}>
+                  {[userBranch, userYear, userRollNo ? `Roll ${userRollNo}` : '']
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              )}
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isAuthenticated && canManageClassWide && onOpenAdmin && (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="f-btn f-btn-hot text-xs"
+              >
+                <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+                {currentRole === 'admin' ? 'Admin Console' : 'CR Console'}
+              </button>
+            )}
             {isAuthenticated ? (
               <button
                 type="button"
                 onClick={onSignOut}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-[#F7F4EF] bg-[#0B0D16]/75 border border-white/[0.08] rounded-lg hover:bg-white/[0.07] cursor-pointer"
+                className="f-btn text-xs"
+                style={{ color: 'var(--hot)' }}
               >
                 <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                Sign Out
+                Log Out
               </button>
             ) : (
               <button
                 type="button"
                 onClick={onSignIn}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#071312] bg-[#38B2A3] rounded-lg hover:bg-[#49C2B3] cursor-pointer"
+                className="f-btn f-btn-hot text-xs"
               >
                 <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
                 Sign In with Google
@@ -194,160 +310,93 @@ export function SettingsView({
             )}
           </div>
         </div>
-
-        {/* Preview Role Switcher for testing Admin / CR / Student workflows */}
-        {!isAuthenticated && (
-          <div className="mt-5 pt-5 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-medium text-[#F7F4EF]">Preview Role</p>
-              <p className="text-xs text-[#8B90A3]">
-                Preview Admin inbox & CR allowlist, CR announcements & uploads, or normal Student view.
-              </p>
-            </div>
-            <div className="flex items-center gap-1 p-1 bg-[#0B0D16]/75 border border-white/[0.08] rounded-lg">
-              {(['admin', 'cr', 'student'] as const).map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() => onChangePreviewRole(r)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                    previewRole === r
-                      ? 'bg-[#1C2327] text-[#F7F4EF]'
-                      : 'text-[#8B90A3] hover:text-[#F7F4EF]'
-                  }`}
-                >
-                  {r === 'admin' ? 'Admin' : r === 'cr' ? 'CR View' : 'Student'}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {isAuthenticated && canManageClassWide && !hasCloudData && (
-          <div className="mt-5 pt-5 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <p className="text-xs text-[#9398AC]">
-              Your shared Firestore class database is empty. Load the 5 starter Chemical Engineering subjects and sample weekly schedule to get started.
-            </p>
-            <button
-              type="button"
-              disabled={seeding}
-              onClick={handleSeedCloud}
-              className="px-4 py-2 text-xs font-semibold text-[#071312] bg-[#E5A952] rounded-lg hover:bg-[#EDB769] disabled:opacity-50 whitespace-nowrap cursor-pointer"
-            >
-              {seeding ? 'Loading...' : 'Initialize Class Defaults'}
-            </button>
-          </div>
-        )}
       </section>
 
-      {/* Request to Admin Inbox / Composer */}
-      <AdminRequestsPanel
-        requests={adminRequests}
-        currentRole={currentRole}
-        currentUserId={currentUserId}
-        onCreateRequest={onCreateAdminRequest}
-        onUpdateRequest={onUpdateAdminRequest}
-        onDeleteRequest={onDeleteAdminRequest}
-      />
-
-      {/* Pre-authorized CR Emails (Admin Only) */}
-      {currentRole === 'admin' && (
-        <section className="glass-panel rounded-3xl overflow-hidden">
-          <div className="p-5 sm:px-6 border-b border-white/[0.08]">
-            <h2 className="text-base font-semibold text-[#F7F4EF]">
-              Pre-Authorized CR Emails
+      {/* Personal Details + Preferences */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <form onSubmit={handleProfileSubmit} className="f-card space-y-4">
+          <div>
+            <h2 className="text-base font-semibold" style={{ color: 'var(--ink)' }}>
+              Your details
             </h2>
-            <p className="text-xs text-[#9398AC] mt-0.5">
-              Add your 1–2 CR email IDs anytime. When they sign in with Google, they are automatically granted CR access (announcements & document uploads) and skip the branch/year prompt.
+            <p className="text-xs mt-0.5" style={{ color: 'var(--mute)' }}>
+              Name, branch, year, and roll number.
             </p>
           </div>
-          <form
-            onSubmit={handleAddCrSubmit}
-            className="p-5 sm:px-6 border-b border-white/[0.08] flex flex-col sm:flex-row gap-2.5 bg-[#0B0D16]/75/40"
-          >
-            <input
-              type="email"
-              value={crEmail}
-              onChange={(e) => setCrEmail(e.target.value)}
-              placeholder="cr.email@nitrr.ac.in"
-              required
-              aria-label="CR email address"
-              className="flex-1 min-w-0 px-3 py-2 text-xs font-mono border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3]"
-            />
-            <input
-              type="text"
-              value={crLabel}
-              onChange={(e) => setCrLabel(e.target.value)}
-              placeholder="Label (e.g. Primary CR)"
-              maxLength={80}
-              aria-label="CR label"
-              className="sm:w-52 px-3 py-2 text-xs border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3]"
-            />
-            <button
-              type="submit"
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#38B2A3] text-[#071312] rounded-lg hover:bg-[#49C2B3] whitespace-nowrap cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              Authorize CR
-            </button>
-          </form>
-          {crError && (
-            <p className="px-6 pt-3 text-xs font-medium text-[#F87171]" role="alert">
-              {crError}
-            </p>
-          )}
-          {crAllowlist.length === 0 ? (
-            <p className="p-6 text-center text-xs text-[#8B90A3]">
-              No CR emails pre-authorized yet. Add one above whenever you are ready.
-            </p>
-          ) : (
-            <ul className="divide-y divide-white/[0.06]/70">
-              {crAllowlist.map((entry) => (
-                <li
-                  key={entry.id}
-                  className="px-5 sm:px-6 py-3 flex items-center justify-between gap-3 text-xs"
-                >
-                  <div className="min-w-0">
-                    <p className="font-mono text-[#F7F4EF] truncate">{entry.email}</p>
-                    <p className="text-[#8B90A3] mt-0.5">{entry.label || 'CR'}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onRemoveCrEmail(entry.id)}
-                    aria-label={`Remove ${entry.email} from CR list`}
-                    className="p-1.5 text-[#8B90A3] hover:text-[#F87171] hover:bg-[#F87171]/10 rounded-lg cursor-pointer shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Profile */}
-        <form
-          onSubmit={handleProfileSubmit}
-          className="glass-panel rounded-3xl p-6 space-y-4"
-        >
-          <h2 className="text-base font-semibold text-[#F7F4EF]">Profile</h2>
           <label className="block">
-            <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
-              Display Name
+            <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--mute)' }}>
+              Full Name
             </span>
             <input
               type="text"
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
               maxLength={100}
-              className="w-full px-3 py-2 text-sm border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3]"
+              required
+              className="f-input text-sm"
             />
           </label>
+
+          <div className="space-y-3.5">
+            <div>
+              <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--mute)' }}>
+                Branch
+              </span>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Branch">
+                {branchChoices.map((b) => {
+                  const active = branchInput === b;
+                  return (
+                    <button
+                      key={b}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setBranchInput(b)}
+                      className="px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer"
+                      style={{
+                        background: active ? 'var(--grad)' : 'var(--well)',
+                        color: active ? 'var(--on)' : 'var(--mute)',
+                        border: active ? '1px solid transparent' : '1px solid var(--line)',
+                      }}
+                    >
+                      {b}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--mute)' }}>
+                Year
+              </span>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Year">
+                {yearChoices.map((y) => {
+                  const active = yearInput === y;
+                  return (
+                    <button
+                      key={y}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setYearInput(y)}
+                      className="px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer"
+                      style={{
+                        background: active ? 'var(--grad)' : 'var(--well)',
+                        color: active ? 'var(--on)' : 'var(--mute)',
+                        border: active ? '1px solid transparent' : '1px solid var(--line)',
+                      }}
+                    >
+                      {y}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
           <label className="block">
-            <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
-              NIT Raipur Roll Number
+            <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--mute)' }}>
+              Roll Number (optional)
             </span>
             <input
               type="text"
@@ -355,183 +404,167 @@ export function SettingsView({
               onChange={(e) => setRollInput(e.target.value)}
               placeholder="e.g. 25114021"
               maxLength={32}
-              className="w-full px-3 py-2 text-sm font-mono border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] focus:outline-none focus:border-[#38B2A3]"
+              className="f-input text-sm font-mono"
             />
           </label>
-          {currentRole === 'student' && (userBranch || userYear) && (
-            <p className="text-xs text-[#8B90A3]">
-              Registered as <span className="text-[#9398AC]">{userBranch}</span> ·{' '}
-              <span className="text-[#9398AC]">{userYear}</span>
-            </p>
-          )}
-          <div className="flex items-center justify-between pt-2">
-            <span className="text-xs font-medium text-[#4ADE80]">{profileSaved}</span>
-            <button
-              type="submit"
-              className="px-4 py-2 text-xs font-semibold text-[#071312] bg-[#38B2A3] rounded-lg hover:bg-[#49C2B3] cursor-pointer"
-            >
-              Save Profile
+
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-xs font-medium" style={{ color: 'var(--accent-teal)' }}>
+              {profileSaved}
+            </span>
+            <button type="submit" className="f-btn f-btn-hot text-xs">
+              Save
             </button>
           </div>
         </form>
 
-        {/* Semester Rules */}
-        <form
-          onSubmit={handleConfigSubmit}
-          className="glass-panel rounded-3xl p-6 space-y-4"
-        >
-          <h2 className="text-base font-semibold text-[#F7F4EF]">
-            Semester Configuration
-          </h2>
-          <label className="block">
-            <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
-              Semester Title
-            </span>
-            <input
-              type="text"
-              disabled={!canManageClassWide}
-              value={semesterName}
-              onChange={(e) => setSemesterName(e.target.value)}
-              maxLength={100}
-              className="w-full px-3 py-2 text-sm border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] disabled:opacity-50"
-            />
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block">
-              <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
-                Start Date
-              </span>
-              <input
-                type="date"
-                disabled={!canManageClassWide}
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] disabled:opacity-50"
-              />
-            </label>
-            <label className="block">
-              <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
-                End Date
-              </span>
-              <input
-                type="date"
-                disabled={!canManageClassWide}
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] disabled:opacity-50"
-              />
-            </label>
+        {/* Preferences */}
+        <section className="f-card space-y-5">
+          <div>
+            <h2 className="text-base font-semibold" style={{ color: 'var(--ink)' }}>
+              Preferences
+            </h2>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--mute)' }}>
+              Vibe, effects, and notifications.
+            </p>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block">
-              <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
-                Min Attendance (%)
-              </span>
-              <input
-                type="number"
-                min={50}
-                max={95}
-                disabled={!canManageClassWide}
-                value={threshold}
-                onChange={(e) => setThreshold(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] disabled:opacity-50"
-              />
-            </label>
-            <label className="block">
-              <span className="block text-xs font-medium text-[#9398AC] mb-1.5">
-                Batch Size
-              </span>
-              <input
-                type="number"
-                min={1}
-                max={500}
-                disabled={!canManageClassWide}
-                value={batchSize}
-                onChange={(e) => setBatchSize(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-white/[0.08] rounded-lg bg-[#0B0D16]/75 text-[#F7F4EF] disabled:opacity-50"
-              />
-            </label>
-          </div>
-          <div className="flex items-center justify-between pt-2">
-            <span className="text-xs font-medium text-[#4ADE80]">{configSaved}</span>
-            {canManageClassWide && (
-              <button
-                type="submit"
-                className="px-4 py-2 text-xs font-semibold text-[#071312] bg-[#38B2A3] rounded-lg hover:bg-[#49C2B3] cursor-pointer"
+
+          {onChangeScene && (
+            <div className="space-y-2">
+              <p
+                className="text-xs font-medium inline-flex items-center gap-1.5"
+                style={{ color: 'var(--mute)' }}
               >
-                Save Semester Rules
-              </button>
+                <Palette className="w-3.5 h-3.5" style={{ color: 'var(--sun)' }} aria-hidden="true" />
+                Focus vibe
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {STUDY_SCENES.map((scene) => {
+                  const selected = scene.id === sceneId;
+                  return (
+                    <button
+                      key={scene.id}
+                      type="button"
+                      onClick={() => onChangeScene(scene.id)}
+                      className="px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer"
+                      style={{
+                        background: selected ? 'var(--grad)' : 'var(--well)',
+                        color: selected ? 'var(--on)' : 'var(--mute)',
+                        border: selected ? '1px solid transparent' : '1px solid var(--line)',
+                      }}
+                    >
+                      {scene.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-3 pt-3" style={{ borderTop: '1px solid var(--line)' }}>
+            {onToggleParticles && (
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Sparkles className="w-4 h-4 shrink-0" style={{ color: 'var(--sun)' }} aria-hidden="true" />
+                  <div>
+                    <p className="text-xs font-medium" style={{ color: 'var(--ink)' }}>
+                      Sparkles in Focus
+                    </p>
+                    <p className="text-[11px]" style={{ color: 'var(--mute)' }}>
+                      Gentle drifting particles
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onToggleParticles}
+                  className="f-btn !min-h-[32px] !px-3.5 text-xs"
+                  style={
+                    showParticles
+                      ? { background: 'var(--grad)', color: 'var(--on)' }
+                      : undefined
+                  }
+                >
+                  {showParticles ? 'On' : 'Off'}
+                </button>
+              </div>
+            )}
+
+            {onToggleBrowserNotif && (
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  {browserNotifEnabled ? (
+                    <Bell className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-teal)' }} aria-hidden="true" />
+                  ) : (
+                    <BellOff className="w-4 h-4 shrink-0" style={{ color: 'var(--mute)' }} aria-hidden="true" />
+                  )}
+                  <div>
+                    <p className="text-xs font-medium" style={{ color: 'var(--ink)' }}>
+                      Desktop alerts
+                    </p>
+                    <p className="text-[11px]" style={{ color: 'var(--mute)' }}>
+                      Notify when new notices arrive
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onToggleBrowserNotif}
+                  className="f-btn !min-h-[32px] !px-3.5 text-xs"
+                  style={
+                    browserNotifEnabled
+                      ? { background: 'var(--grad)', color: 'var(--on)' }
+                      : undefined
+                  }
+                >
+                  {browserNotifEnabled ? 'On' : 'Enable'}
+                </button>
+              </div>
+            )}
+
+            {googleAllowed && (
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Calendar className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-teal)' }} aria-hidden="true" />
+                  <div>
+                    <p className="text-xs font-medium" style={{ color: 'var(--ink)' }}>
+                      Google Calendar
+                    </p>
+                    <p className="text-[11px]" style={{ color: 'var(--mute)' }}>
+                      {googleConnected ? 'Connected' : 'Sync events in Schedule'}
+                    </p>
+                  </div>
+                </div>
+                {googleConnected ? (
+                  <span className="text-xs font-semibold" style={{ color: 'var(--accent-teal)' }}>
+                    Synced
+                  </span>
+                ) : onConnectGoogle ? (
+                  <button
+                    type="button"
+                    onClick={onConnectGoogle}
+                    className="f-btn !min-h-[32px] !px-3.5 text-xs"
+                  >
+                    Connect
+                  </button>
+                ) : null}
+              </div>
             )}
           </div>
-        </form>
+        </section>
       </div>
 
-      {/* Role Directory */}
-      <section className="glass-panel rounded-3xl overflow-hidden">
-        <div className="p-5 border-b border-white/[0.08] flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-[#F7F4EF] flex items-center gap-2">
-              <Shield className="w-4 h-4 text-[#38B2A3]" aria-hidden="true" />
-              Class Role Directory (Admin, CR & Students)
-            </h2>
-            <p className="text-xs text-[#8B90A3] mt-0.5">
-              Promote registered members to CR to grant announcement, mass-bunk, and document upload access.
-            </p>
-          </div>
-          {!isAuthenticated && (
-            <button
-              type="button"
-              onClick={onResetLocalDemo}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#9398AC] border border-white/[0.08] rounded-lg hover:bg-white/[0.07] cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-              Reset Preview
-            </button>
-          )}
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-white/[0.08] bg-[#0B0D16]/75/60 text-xs font-medium text-[#9398AC]">
-                <th className="py-3 px-5">Member</th>
-                <th className="py-3 px-4">Roll No.</th>
-                <th className="py-3 px-4">Role</th>
-                <th className="py-3 px-4 text-right">Permission</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/[0.06]/70 text-sm">
-              {members.map((m) => (
-                <tr key={m.uid}>
-                  <td className="py-3 px-5 font-medium text-[#F7F4EF]">{m.displayName}</td>
-                  <td className="py-3 px-4 font-mono tabular-nums text-[#9398AC]">
-                    {m.rollNo || '—'}
-                  </td>
-                  <td className="py-3 px-4 text-xs font-semibold text-[#38B2A3] uppercase">
-                    {m.role}
-                  </td>
-                  <td className="py-3 px-4 text-right">
-                    {currentRole === 'admin' && m.role !== 'admin' ? (
-                      <select
-                        aria-label={`Set role for ${m.displayName}`}
-                        value={m.role}
-                        onChange={(e) => onUpdateMemberRole(m, e.target.value as UserRole)}
-                        className="px-2.5 py-1 text-xs border border-white/[0.08] rounded-md bg-[#0B0D16]/75 text-[#F7F4EF]"
-                      >
-                        <option value="student">Student</option>
-                        <option value="cr">CR</option>
-                      </select>
-                    ) : (
-                      <span className="text-xs text-[#8B90A3]">
-                        {m.role === 'admin' ? 'Owner' : 'Admin manages'}
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      {/* Simple Message Admin Panel for Students & CRs */}
+      {currentRole !== 'admin' && (
+        <AdminRequestsPanel
+          requests={adminRequests}
+          currentRole={currentRole}
+          currentUserId={currentUserId}
+          onCreateRequest={onCreateAdminRequest}
+          onUpdateRequest={onUpdateAdminRequest}
+          onDeleteRequest={onDeleteAdminRequest}
+        />
+      )}
     </div>
   );
 }
